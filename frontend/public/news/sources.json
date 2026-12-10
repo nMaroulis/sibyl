@@ -1,5 +1,5 @@
 {
-  "description": "Official publisher site icons. Marks belong to their respective owners.",
+  "description": "Official news and data provider icons. Marks belong to their respective owners.",
   "icons": [
     {
       "id": "coindesk",
@@ -36,6 +36,12 @@
       "path": "/news/newsapi.png",
       "source": "https://newsapi.org/apple-touch-icon.png",
       "bytes": 1307
+    },
+    {
+      "id": "assetfeed",
+      "path": "/news/assetfeed.png",
+      "source": "https://github.com/assetfeed/assetfeed-mcp/blob/main/logo.png",
+      "bytes": 6864
     }
   ]
 }

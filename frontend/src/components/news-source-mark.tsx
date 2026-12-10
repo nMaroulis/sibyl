@@ -7,6 +7,7 @@ const icons: Record<string, string> = {
   theblock: '/news/theblock.ico',
   cryptoslate: '/news/cryptoslate.png',
   newsapi: '/news/newsapi.png',
+  assetfeed: '/news/assetfeed.png',
 };
 
 /** Local publisher marks; selecting a source never loads a third-party image. */

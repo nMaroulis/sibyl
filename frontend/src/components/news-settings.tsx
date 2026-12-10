@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowUpRight, Check, KeyRound, Newspaper, Save } from 'lucide-react';
+import { AssetFeedSettings } from './assetfeed-settings';
 import { Badge, ErrorState, Loading, Panel, PanelTitle, useToast } from './ui';
 import { NewsSourceMark } from './news-source-mark';
 import { post, refresh } from '../lib/api';
@@ -11,7 +12,12 @@ export function NewsSettings() {
   const resource = useResource<Settings>('/settings/news');
   if (resource.error) return <ErrorState message={resource.error} retry={resource.retry} />;
   if (!resource.data) return <Loading />;
-  return <NewsSettingsForm initial={resource.data} />;
+  return (
+    <div className="news-settings-form">
+      <NewsSettingsForm initial={resource.data} />
+      <AssetFeedSettings demo={resource.data.resolved_mode === 'demo'} />
+    </div>
+  );
 }
 
 function NewsSettingsForm({ initial }: { initial: Settings }) {

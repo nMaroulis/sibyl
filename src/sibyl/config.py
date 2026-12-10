@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     dashboard_dir: Path | None = None
     mode: Literal["demo", "live"] = "demo"
     sec_contact: SecretStr = SecretStr("")
+    assetfeed_api_key: SecretStr = SecretStr("")
     news_mode: Literal["auto", "demo", "live"] = "auto"
     news_refresh_seconds: int = Field(default=600, ge=60, le=86400)
     news_retention_days: int = Field(default=30, ge=1, le=365)
