@@ -35,7 +35,8 @@ import { ClosePosition } from './strategies/close-position';
 import { LiquidationPlan } from './strategies/liquidation-plan';
 import { PositionOwnership } from './strategies/position-ownership';
 import { exportCSV, number, post, refresh } from '../lib/api';
-import { date, formatted, monitorURL, runName, tone } from '../lib/strategy-monitor';
+import { date, formatted, monitorURL, runName, runStatus } from '../lib/strategy-monitor';
+import { StrategyRunFootprint, StrategyRunState } from './strategies/run-state';
 import { useResource } from '../lib/hooks';
 import type { Job, Strategy, StrategyMonitorData } from '../lib/types';
 import type { StrategyControl } from '../lib/strategy-controls';
@@ -108,10 +109,12 @@ export function StrategyMonitor({
     base = job.parameters.symbol.split('/')[0];
   const precision = ['BTC', 'ETH'].includes(quote) ? 8 : 2;
   const terminal = ['completed', 'stopped'].includes(job.status);
+  const lossPause = job.status === 'paused' ? job.paper_loss_pause : undefined;
+  const { order_limits: paperLimits, ...parameters } = job.parameters;
   const age = job.observed_at
     ? Math.max(0, Math.round((clock - Date.parse(job.observed_at)) / 1000))
     : null;
-  const stale = live && job.status === 'running' && (age == null || age > 90);
+  const stale = live && (job.status === 'running' || !!lossPause) && (age == null || age > 90);
   const awaitingFirstTick = clock - Date.parse(job.updated_at ?? job.created_at) < 45000;
   const latest = data.markers.filter((row) => row.fill_price != null).slice(-1)[0];
   const returns = job.completed_returns ?? [];
@@ -137,7 +140,8 @@ export function StrategyMonitor({
           )}
           {jobs.map((item) => (
             <option key={item.id} value={item.id}>
-              {runName(item, catalog)} · {item.parameters.symbol} · {item.id.slice(0, 8)}
+              {runStatus(item.status)} · {runName(item, catalog)} · {item.parameters.symbol} ·{' '}
+              {item.account ?? 'Paper'} · {item.id.slice(0, 8)}
             </option>
           ))}
         </select>
@@ -145,10 +149,6 @@ export function StrategyMonitor({
       <Panel className="monitor-run-header">
         <div>
           <div className="monitor-run-topline">
-            <span
-              className={`monitor-status-dot ${job.status === 'running' && !stale ? 'active' : ''}`}
-            />
-            <Badge tone={tone(job.status)}>{job.status}</Badge>
             <Badge tone={exchangeRun ? (job.environment === 'test' ? 'sand' : 'rose') : 'neutral'}>
               {exchangeRun
                 ? `${job.environment === 'test' ? 'Test' : 'Real'} exchange funds`
@@ -159,8 +159,13 @@ export function StrategyMonitor({
           <h2>{runName(job, catalog)}</h2>
           <p>
             {job.parameters.symbol} <span>·</span> {job.parameters.timeframe ?? '1d'} candles{' '}
-            <span>·</span> Run {job.id.slice(0, 8)}
+            {exchangeRun && job.account && <> · {job.account}</>} <span>·</span> Run{' '}
+            {job.id.slice(0, 8)}
           </p>
+          <div className="monitor-run-status-summary">
+            <StrategyRunState job={job} />
+            {exchangeRun && <StrategyRunFootprint job={job} />}
+          </div>
           <small>
             Started {date(job.created_at)} · Last worker check {date(job.checked_at)}
           </small>
@@ -179,6 +184,7 @@ export function StrategyMonitor({
                 className="button secondary"
                 disabled={
                   !!busy ||
+                  !!lossPause ||
                   (exchangeRun &&
                     job.status !== 'running' &&
                     (!executionControls.data ||
@@ -186,9 +192,11 @@ export function StrategyMonitor({
                       executionControls.data.halted))
                 }
                 title={
-                  exchangeRun && executionControls.data?.halted
-                    ? 'Release the global halt above before resuming this run.'
-                    : undefined
+                  lossPause
+                    ? 'Start a new paper strategy after an allocated loss pause.'
+                    : exchangeRun && executionControls.data?.halted
+                      ? 'Release the global halt above before resuming this run.'
+                      : undefined
                 }
                 onClick={() => control(job.status === 'running' ? 'pause' : 'resume')}
               >
@@ -215,9 +223,6 @@ export function StrategyMonitor({
           {exchangeRun && terminal && <LiquidationPlan job={job} live={live} />}
         </div>
       </Panel>
-      {exchangeRun && <PositionOwnership key={job.id} job={job} />}
-      {exchangeRun && <ExchangeRunEvidence job={job} />}
-      {exchangeRun && <RunPerformance key={job.id} job={job} interval={live ? 15000 : 0} />}
       {monitor.error && (
         <div className="inline-alert" role="alert">
           Could not refresh: {monitor.error}. Showing the last received snapshot.
@@ -253,11 +258,26 @@ export function StrategyMonitor({
       )}
       {job.status === 'paused' && (
         <div className="monitor-notice">
-          {exchangeRun
-            ? 'New submissions are paused. Native orders remain live until confirmed otherwise; an approved expiry policy still runs. Resume requires resolved orders and complete fill/fee evidence, then waits for the next closed candle.'
-            : 'Evaluation and price sampling are paused. Your virtual position is retained; Resume continues from the latest closed candle.'}
+          {exchangeRun ? (
+            'New submissions are paused. Native orders remain live until confirmed otherwise; an approved expiry policy still runs. Resume requires resolved orders and complete fill/fee evidence, then waits for the next closed candle.'
+          ) : lossPause ? (
+            <>
+              <strong>Allocated loss pause</strong> · Equity reached{' '}
+              {number(lossPause.equity, precision)} {quote} at{' '}
+              <time dateTime={lossPause.timestamp}>
+                {new Date(lossPause.timestamp).toLocaleString()}
+              </time>
+              . The threshold was {number(lossPause.threshold, precision)} {quote}. Paper orders are
+              locked and holdings are still being valued.
+            </>
+          ) : (
+            'Evaluation and price sampling are paused. Your virtual position is retained; Resume continues from the latest closed candle.'
+          )}
         </div>
       )}
+      {exchangeRun && <PositionOwnership key={job.id} job={job} />}
+      {exchangeRun && <ExchangeRunEvidence job={job} />}
+      {exchangeRun && <RunPerformance key={job.id} job={job} interval={live ? 15000 : 0} />}
       {!job.statistics_complete && (
         <div className="monitor-notice">
           {job.ownership_event_count ? (
@@ -553,7 +573,7 @@ export function StrategyMonitor({
               subtitle="Fixed for this run. Build another strategy to try a different configuration."
             />
             <dl className="monitor-parameters">
-              {Object.entries(job.parameters).map(([key, value]) => (
+              {Object.entries({ ...parameters, ...paperLimits }).map(([key, value]) => (
                 <div key={key}>
                   <dt>{key.replaceAll('_', ' ')}</dt>
                   <dd>{value == null ? 'Off / default' : String(value)}</dd>

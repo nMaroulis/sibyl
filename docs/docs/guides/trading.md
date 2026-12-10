@@ -16,17 +16,13 @@ Order history persists locally in **Executions** and can be exported as CSV. Man
 
 ## Exchange orders
 
-Exchange execution is disabled by default. To enable it, set:
-
-```dotenv
-SIBYL_ALLOW_LIVE_TRADING=true
-```
+Manual spot trading is off by default. Open **Settings → Workspace** and turn on **Manual spot trading**. The choice takes effect immediately and is saved in your local workspace. Turn it off to stop new manual orders. Existing orders can still be checked and cancelled through the reviewed cancellation flow.
 
 Market/GTC limit orders and cancellation are implemented for Binance, Binance.US, Coinbase Advanced, Kraken, OKX, Bybit UTA, KuCoin classic, Bitstamp, Bitfinex, Phemex, Crypto.com Exchange, MEXC and CoinEx, plus the dedicated test clients. Bitget Classic, Poloniex, Upbit Korea, Gate, HTX and BitMart support market buys with an explicit quote budget and market sells with a base quantity. Gemini supports reviewed GTC limits and cancellation. Settings → Exchanges shows the current support and gaps for each provider.
 
 For a quote-budget market buy, enter the amount in the pair’s quote currency. Trade shows that amount in review and in the order monitor. The eventual base fill depends on execution prices. Fees are separate from the order budget.
 
-Restart the API, connect an account with the appropriate spot trading permission, and use the separate **Exchange execution** section. Choose the account and its production/sandbox environment carefully. This flow can spend actual exchange funds.
+Connect an account with spot trading permission and use the separate **Exchange execution** section. Choose the account and its production/sandbox environment carefully. This flow can spend actual exchange funds.
 
 The preview validates market availability, active spot status, base-quantity precision, amount/cost limits, and available balance. Buy previews require a 1% balance buffer for price movement and fees. It creates a server-side intent that expires after **60 seconds**. It does not reserve funds or submit a provider test order.
 
@@ -70,7 +66,9 @@ OKX funding history includes on-chain deposits and withdrawals and posted transf
 
 ## Public order book
 
-The Trade screen shows bids, asks, spread, provider, and observation time for the chart's selected market. Choose 5, 10, 25, or 50 levels. Refresh manually or opt into ten-second polling. Live snapshots cache for five seconds. Demo levels are explicitly synthetic. A snapshot is not an executable quote or a slippage guarantee.
+The order book follows the selected execution account and exact pair. It shows bids, asks, spread, the source, and the observation time. Choose 5, 10, 25, or 50 displayed levels, then select manual snapshots, ten-second refresh, or **Live WebSocket** when available. Live depth is implemented for Binance, Binance Spot Testnet, Coinbase Advanced Trade, and Kraken spot. Coinbase pairs affected by public quote aliasing use exact-pair snapshots. Live updates follow the venue cadence and are displayed up to about ten times per second.
+
+Choose **Binance · USDT comparison** to view that venue's USDT pair for the same base asset. This changes the displayed book only. The execution account and order remain as selected. If a live feed reconnects, the panel can display same-source snapshots while it waits. Demo uses synthetic snapshots. Displayed depth is public market information and carries no execution-price guarantee.
 
 ## Execution records and account history
 

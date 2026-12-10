@@ -25,36 +25,39 @@ class StrategyApprovals:
                 "CREATE TABLE IF NOT EXISTS strategy_reviews(id TEXT PRIMARY KEY,payload TEXT NOT NULL)"
             )
 
-    def _validate(self, request, exclude=None):
+    def _validate(self, request):
         self.runner.enabled()
         connection = self.runner.account(request.connection_id)
         params = request.parameters
         quote = params.symbol.split("/")[1]
         reserved = 0.0
+        related_runs = []
         if request.handoff_from:
             with self.store.db() as db:
                 self.runner.ownership.source(request.handoff_from, connection.id, params.symbol, db)
         for other in self.runner.jobs():
-            if other["id"] == exclude or other["connection_id"] != connection.id:
+            if other["connection_id"] != connection.id or other["id"] == request.handoff_from:
+                continue
+            symbol = other["parameters"]["symbol"]
+            active = other["status"] not in {"stopped", "completed"}
+            shares_quote = active and symbol.split("/")[1] == quote
+            if symbol != params.symbol and not shares_quote:
                 continue
             with self.store.db() as db:
                 other = self.runner.ownership._values(other, db)
-            if other["id"] == request.handoff_from:
-                continue
-            retained = (
-                other["status"] not in {"stopped", "completed"}
-                or other["quantity"] > 1e-12
-                or other.get("pending")
-            )
-            if retained and other["parameters"]["symbol"] == params.symbol:
-                raise ExecutionGuard(
-                    "Another retained exchange strategy owns this account/pair. Stop it and resolve its orders/position first."
-                )
-            if (
-                other["status"] not in {"stopped", "completed"}
-                and other["parameters"]["symbol"].split("/")[1] == quote
-            ):
+            if shares_quote:
                 reserved += max(0, other["cash"])
+            outstanding = max(len(other["unresolved_orders"]), int(bool(other.get("pending"))))
+            if symbol == params.symbol and (active or other["quantity"] > 1e-12 or outstanding):
+                related_runs.append(
+                    {
+                        "id": other["id"],
+                        "status": other["status"],
+                        "strategy": other["parameters"]["strategy"],
+                        "quantity": other["quantity"],
+                        "outstanding_orders": outstanding,
+                    }
+                )
         with self.market.adapter(connection) as client:
             observed = observation(client, params)
             balance = client.fetch_balance()
@@ -76,12 +79,12 @@ class StrategyApprovals:
                     raise ExecutionGuard(
                         "Account units cannot back the source position. Review Position ownership first."
                     )
-        return connection, observed
+        return connection, observed, related_runs
 
     def preview(self, request: ExchangeStrategyRequest):
         """Validate account, candles, funds and policy; never create an exchange order."""
         with self.lock:
-            connection, observed = self._validate(request)
+            connection, observed, related_runs = self._validate(request)
             source, handoff_evidence = None, None
             if request.handoff_from:
                 with self.store.db() as db:
@@ -103,6 +106,7 @@ class StrategyApprovals:
                 "risk_revision": risk_revision,
                 "shared_limits": {"currency": "USDT", **limits["policy"]},
                 "request": request.model_dump(),
+                "related_runs": related_runs,
                 "handoff_evidence": handoff_evidence,
                 "handoff": {
                     "source_id": source["id"],
@@ -147,7 +151,7 @@ class StrategyApprovals:
                 raise ExecutionGuard("Pause another strategy before starting more than ten runs.")
             self.runner.controls.require(review.get("control_revision", 0))
             request = ExchangeStrategyRequest(**review["request"])
-            connection, observed = self._validate(request)
+            connection, observed, _ = self._validate(request)
             source = None
             if request.handoff_from:
                 with self.store.db() as db:

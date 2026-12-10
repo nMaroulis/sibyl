@@ -10,7 +10,13 @@ Open `/settings?tab=exchanges` to search and add accounts from the 20-provider e
 
 ## AI models
 
-Open `/settings?tab=models` to select **API** or **Local**, then choose a provider by its icon. The workspace default is used by agents without a custom assignment. Sibyl and each specialist can select a different provider/model under **Agent models**. **Tool mode** works without an LLM.
+Open `/settings?tab=models`. **Added models** lists saved deployments. A deployment is a named provider connection with its own key, endpoint and selected model. The badge beside each name shows **Active in workspace** for the workspace default, **Agent only** for a deployment used by individual agents, and **Inactive** for unused deployments.
+
+Under **Add a deployment**, choose **API** or **Local**. Fill in the connection details and accept or change the suggested name. You can save the connection and choose its model later. Add the same provider again for a different API key or local endpoint. Sibyl suggests names such as **OpenAI API model** and **OpenAI API model (1)**.
+
+Use **Choose model** on its card to finish setup. **Activate model** routes agents following the workspace default through that deployment. **Edit** changes its connection settings. **Delete** removes its saved credentials. Agents assigned to a deleted deployment return to the workspace default. Deleting the default returns the workspace to tool mode.
+
+Local server cards have a full-width **Runtime monitor**. Ollama reports installed and loaded models, recent checks, and controls for supported local processes. LM Studio, vLLM and llama.cpp server show the models reported by their catalogs. These monitors read server metadata. [Ollama controls](ollama.md), [LM Studio catalog](https://lmstudio.ai/docs/developer/openai-compat/models), [vLLM catalog](https://github.com/vllm-project/vllm/blob/main/docs/getting_started/quickstart.md), [llama.cpp catalog](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#get-v1models-openai-compatible-model-info-api).
 
 | API                                                                              | Local                                                                       |
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -18,16 +24,22 @@ Open `/settings?tab=models` to select **API** or **Local**, then choose a provid
 
 Choose a model from the provider's presets or select **Custom model…** and enter an exact model ID. Presets are suggestions, not a fetched list of models available to your account. Local server presets must match a model already installed or loaded. The embedded llama.cpp adapter requires an existing `.gguf` file on the Python server; enter its file path. The Mock runtime is for testing and returns a labeled simulated answer.
 
-For an API provider, enter its API key. Local servers and custom endpoints can also save a key if authentication is required. Enter the server URL where shown. **Save as workspace default** encrypts the provider profile and selects it for agents following the default. **Save profile only** saves the key/model/endpoint for later assignment without changing that default. Both apply to subsequent requests without restarting the API. Saving does not send a test request or verify provider access. Install any optional dependency shown by the editor before asking the agents to use that adapter.
+API models have a **Check status** button. It sends a short test prompt to that model using the saved credential. The test may count toward provider usage. Saving and opening Settings never sends a paid test request. Install any optional dependency shown by the editor before using that adapter.
 
-Keys stay with their provider when you switch. Leaving the key field blank preserves its saved value; entering a new key replaces it. Saved keys are never returned by the API or placed in browser storage, prompts, or agent run records. The editor shows only whether a key is saved or supplied by the server environment. **Remove saved key** deletes the stored key; an independently configured environment key remains available. If the workspace default requires a key and none remains, that default returns to tool mode. Explicit overrides stay selected and show **Needs setup**; they never silently switch providers.
+**Request activity** on an API deployment summarizes its usage in the latest 40 saved Sibyl runs. It shows recent outcomes, the request source, and model calls. Provider-reported tokens and estimates appear separately when available. It reads the existing local run store and omits conversation text and credentials. Older runs may lack a deployment ID.
+
+Under **Advanced** on an API deployment, **Context window** defaults to **Auto**. Sibyl uses the published window for its hosted presets and accepts a manual override for custom endpoints or stricter account limits. Clear the field to return to Auto. An unknown custom model uses ProtoLink's conservative fallback unless its adapter supplies a window. Ollama keeps its own configured window.
+
+**Max output tokens** is a separate per-response cap. Leaving it blank uses the adapter default. Sibyl forwards it for OpenAI, Anthropic, Gemini, DeepSeek, xAI, and OpenAI-compatible endpoints using the proper parameter for each adapter. ProtoLink 0.8.4's Hugging Face adapter currently exposes only the context setting in this panel.
+
+A saved API key is encrypted locally. Its preview shows a few characters at each end for sufficiently long keys. The API never returns a complete key. Environment keys are labeled and have no preview. Leave the key input blank to keep the saved key, or enter a replacement. Delete the deployment to remove its saved key and configuration from Sibyl.
 
 **Use tool mode** sets the workspace default to tool mode while preserving provider profiles and agent overrides. Requests already queued or running keep their original team/provider/model/key/endpoint snapshot. Saved workspace selections take precedence over the environment after a restart. See [Module agents](./oracle.md) for setup and data boundaries. Downloading, quantizing, and deploying local models from the app is **Coming soon**.
 
 ### Choose models per agent
 
-1. Save each provider's profile above, using **Save profile only** when you want to keep the existing workspace default. Keys and endpoints are shared by all agents assigned to that provider.
-2. Expand **Agent models → Customize agents**, then Configure Sibyl or a specialist. Choose a provider and one of its presets, or enter a custom model ID/GGUF path. Local models must already be available on the server. Save the assignment.
+1. Add the connection under **Add a deployment** and select its model.
+2. Expand **Agent models → Customize agents**, then Configure Sibyl or a specialist. Choose the named deployment, then save the assignment. The agent uses that deployment's key and selected model.
 3. **Default** means the agent follows future workspace-default changes. **Custom** fixes that agent's provider/model. Choose **Follow workspace default** in the dialog to remove an override.
 
 For example, Sibyl can use one configured API model while Reporter uses an installed local model. Direct module dialogs and Sibyl's consultations use the same specialist configuration. Each new request freezes the whole team's choices; edits during a conversation affect subsequent requests, not an answer already running. Reply and consultation history retain their original model attribution.
@@ -38,10 +50,10 @@ Messages and evidence can be sent to the selected providers when Sibyl consults 
 
 ### Model catalogs
 
-Preset families were reviewed against provider documentation on October 19, 2026. Local server IDs are examples and may need to be replaced by the alias exposed by your runtime. Account access, retirement dates, and server model aliases can differ. The custom option remains available for new IDs.
+API presets were reviewed against provider catalogs on November 25, 2026. Access can vary by account and region. For OpenAI-compatible connections, enter a custom model ID from your endpoint. The model picker on a saved Ollama deployment lists installed models. Other local server IDs in the setup form are examples.
 
-- [OpenAI](https://developers.openai.com/api/docs/models), [Anthropic](https://platform.claude.com/docs/en/models/overview), [Gemini](https://ai.google.dev/gemini-api/docs/models)
-- [DeepSeek](https://api-docs.deepseek.com), [xAI](https://docs.x.ai/developers/models), [Hugging Face](https://huggingface.co/inference/models)
+- [OpenAI](https://developers.openai.com/api/docs/models), [Anthropic](https://platform.claude.com/docs/en/models/overview), [Gemini](https://aistudio.google.com/docs/models)
+- [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing), [xAI](https://docs.x.ai/developers/models), [Hugging Face](https://huggingface.co/inference/models)
 - [Ollama](https://ollama.com/library), [LM Studio](https://lmstudio.ai/docs), [vLLM](https://docs.vllm.ai), [llama.cpp](https://github.com/ggml-org/llama.cpp)
 
 ## News
@@ -66,17 +78,21 @@ CoinGecko supplies quotes only in this adapter. CryptoCompare and exchange feeds
 
 Saved choices take precedence over environment defaults. This tab also describes fixed research integrations for CoinPaprika, Wikipedia, mempool.space and optional yfinance. The old `/settings?tab=apis` bookmark opens Market data. See the [backend source contract](../developers/market-data.md).
 
-## Interface
+## UI · UX {#interface}
 
-Open `/settings?tab=interface` to choose **Light** or **Dark** appearance and place the navigation on the **Left** or **Bottom**. The bottom dock floats over the workspace and stays visible while you scroll. Scroll to the end of a page to bring its last controls above the dock. **More** opens upward, and you can open it from the keyboard with ↑.
+Open `/settings?tab=interface` to choose **Light** or **Dark** appearance and place the navigation on the **Left** or **Bottom**. A new browser starts in Light with the dock on the Bottom and labels enabled. The bottom dock floats over the workspace and stays visible while you scroll. Scroll to the end of a page to bring its last controls above the dock. **More** opens upward, and you can open it from the keyboard with ↑.
 
-Turn off **Show labels** for icon-only navigation, including the **More** menu. The bottom dock also uses icons alone on narrow screens. Choices apply immediately and are saved in the current browser.
+Turn off **Show labels** for icon-only navigation, including the **More** menu. The bottom dock also uses icons alone on narrow screens.
+
+Under **Dock style**, choose **Glass**, **Porcelain**, **Graphite**, or **Aurora**. All four finishes work in either dock position. Under **Dock shortcuts**, pick which pages are pinned. Account is always pinned. Every unpinned page is available in **More**, which appears whenever there are unpinned pages.
+
+Under **Page transition**, choose **Soft zoom** (the default), **Dock reveal**, **Slide**, or **Fade**. Dock reveal expands in a circle from the active navigation button. Slide moves the page in from the dock edge. Fade brings the page into view in place. Use **Preview** to replay the selected transition. Choices apply immediately and are saved in the current browser. The app respects the device's reduced-motion setting.
 
 ## Workspace
 
 Open `/settings?tab=workspace` for [background-worker activity](worker-health.md), [encrypted backup/recovery](workspace-backups.md), the actual server configuration, browser session access token, documentation, API reference, and ProtoLink links. Saving a workspace token updates this tab's browser session; clearing it does not remove the API's server-side token requirement. Exchange credentials belong in Exchanges.
 
-Exchange order permission is controlled by `SIBYL_ALLOW_LIVE_TRADING`. Automated exchange strategies additionally require `SIBYL_ALLOW_STRATEGY_EXECUTION` and an explicit account/budget approval; see [exchange strategy execution](strategy-execution.md). Paper strategy accounts always remain virtual. Workspace displays both permission states. See [Configuration](../getting-started/configuration.md) and [Security](./security.md).
+Turn **Manual spot trading** on or off in Workspace. The setting applies immediately and persists locally. **Exchange strategy execution** is a separate switch. Each run still requires explicit account and budget approval. Switching it off pauses exchange runs and ends active liquidation plans. Enable it again and explicitly resume each run. See [exchange strategy execution](strategy-execution.md). Paper strategy accounts always remain virtual. See [Configuration](../getting-started/configuration.md) and [Security](./security.md).
 
 ## Source health
 
@@ -84,7 +100,7 @@ Exchange order permission is controlled by `SIBYL_ALLOW_LIVE_TRADING`. Automated
 
 ## Messaging
 
-[Telegram](./telegram.md) supports private chat and opt-in [scheduled briefing delivery](briefings.md). Setup: save your encrypted bot token and numeric user ID, check the bot, then explicitly enable polling and replies. Setup and enabling work without an AI model. A single warning above the cards links to model settings; help/status commands work immediately, and ordinary questions receive setup guidance until a model is active. Other channels below remain unavailable previews with disabled fields.
+[Telegram](./telegram.md) supports private chat and opt-in [scheduled briefing delivery](briefings.md). Setup: save your encrypted bot token and numeric user ID, check the bot, then explicitly enable polling and replies. Setup and enabling work without an AI model. A single warning above the cards links to model settings; help/status commands work immediately, and ordinary questions receive setup guidance until a model is active.
 
 | App      | Setup                                                                                                           |
 | -------- | --------------------------------------------------------------------------------------------------------------- |
@@ -96,6 +112,10 @@ Exchange order permission is controlled by `SIBYL_ALLOW_LIVE_TRADING`. Automated
 | Email    | Dedicated TLS IMAP/SMTP mailbox, fixed personal sender and a private subject pairing phrase                     |
 
 Every implemented connection encrypts credentials locally and starts paused. Check its identity, then enable private replies. Setup works without an LLM; questions receive model guidance until one is active. Saved secrets remain hidden; Edit requires complete replacement credentials. Pause stays available during a model request. Receipts show actual acceptance/uncertainty rather than claiming the person read a reply.
+
+Enabled connections appear first. Their activity monitors refresh automatically and show connection checks, accepted inbound messages, reply-part outcomes, and alert or briefing deliveries. Message rows are timestamped when Sibyl received them, and their status updates as the reply is processed and sent. Choose **1h**, **1d**, **1w**, **30d**, or **All time** to change the timeline range. The trace counts all retained activity in the selected range and the list below shows its latest events. Expand earlier events below the timeline. Click a message to inspect its processing state, reply parts and delivery attempts. Use **Check status** to verify the provider. **Pause** keeps queued conversation work available for **Resume**, while **Stop** clears queued work and keeps credentials and activity history. The monitor keeps message content and recipient details out of the feed.
+
+**Message logs** opens older records and reports the stored diagnostic payload size for the current connection. Open a failure to inspect the recorded reason and suggested next steps. Older failures can use the retained ProtoLink run when one is available. **Clear logs** removes settled diagnostics after confirmation. Queued and active work, reply receipts, conversation history, and lifetime counters are preserved. SQLite can reuse the freed space even if the workspace file stays the same size.
 
 WhatsApp requires a signed public HTTPS webhook. Discord polls only your checked private DM; Slack uses native Socket Mode. Signal requires the separately linked **unofficial signal-cli** daemon; Sibyl never collects a Signal PIN or links an account. Email uses verified TLS, read-only IMAP UID cursors and a fixed reply address; each subject must start with `[Sibyl:YOUR_PAIRING_PHRASE]`, because From alone is not authentication. Provider OAuth mail sign-in is not implemented.
 

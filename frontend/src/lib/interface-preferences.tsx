@@ -1,13 +1,27 @@
 import { createContext, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
+import { isPageTransition } from './page-transition';
+import type { DockPlacement, PageTransition } from './page-transition';
+import { defaultPinnedPaths, isDockStyle, normalizePinnedPaths } from './navigation-options';
+import type { DestinationPath, DockStyle } from './navigation-options';
 
 type Preferences = {
   theme: 'light' | 'dark';
-  navigation: 'left' | 'bottom';
+  navigation: DockPlacement;
+  dockStyle: DockStyle;
+  pinnedPaths: readonly DestinationPath[];
+  pageTransition: PageTransition;
   showLabels: boolean;
 };
 type InterfaceState = Preferences & { update: (preferences: Partial<Preferences>) => void };
-const defaults: Preferences = { theme: 'light', navigation: 'left', showLabels: true };
+const defaults: Preferences = {
+  theme: 'light',
+  navigation: 'bottom',
+  dockStyle: 'glass',
+  pinnedPaths: defaultPinnedPaths,
+  pageTransition: 'zoom',
+  showLabels: true,
+};
 const storageKey = 'sibyl.interface';
 const InterfaceContext = createContext<InterfaceState | null>(null);
 
@@ -16,7 +30,15 @@ function readPreferences(): Preferences {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
     return {
       theme: saved?.theme === 'dark' ? 'dark' : defaults.theme,
-      navigation: saved?.navigation === 'bottom' ? 'bottom' : defaults.navigation,
+      navigation:
+        saved?.navigation === 'left' || saved?.navigation === 'bottom'
+          ? saved.navigation
+          : defaults.navigation,
+      dockStyle: isDockStyle(saved?.dockStyle) ? saved.dockStyle : defaults.dockStyle,
+      pinnedPaths: normalizePinnedPaths(saved?.pinnedPaths),
+      pageTransition: isPageTransition(saved?.pageTransition)
+        ? saved.pageTransition
+        : defaults.pageTransition,
       showLabels: typeof saved?.showLabels === 'boolean' ? saved.showLabels : defaults.showLabels,
     };
   } catch {
@@ -40,7 +62,13 @@ applyPreferences(initialPreferences);
 export function InterfaceProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState(initialPreferences);
   const update = (changes: Partial<Preferences>) => {
-    const next = { ...preferences, ...changes };
+    const next = {
+      ...preferences,
+      ...changes,
+      pinnedPaths: changes.pinnedPaths
+        ? normalizePinnedPaths(changes.pinnedPaths)
+        : preferences.pinnedPaths,
+    };
     applyPreferences(next);
     setPreferences(next);
     try {

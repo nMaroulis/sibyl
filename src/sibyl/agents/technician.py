@@ -45,7 +45,7 @@ GUIDES = {
     "overview": {
         "url": "/settings",
         "steps": [
-            "Settings has Exchanges, AI models, News, Market data, Messaging, Interface and Workspace sections.",
+            "Settings has Exchanges, AI models, News, Market data, Messaging, UI · UX and Workspace sections.",
             "Choose a section for its setup instructions. Alerts and Strategies have dedicated workspaces and help here too.",
             "Enter credentials only in the appropriate settings form, never in an assistant chat. Exchange/API keys are stored locally and encrypted on the Python backend machine.",
         ],
@@ -68,17 +68,18 @@ GUIDES = {
             "Open Account after activating the account to include it in the portfolio. Connect and activate more accounts to view combined balances or select one account.",
             "To replace API credentials for the same account, use Saved accounts → Update keys, deactivate the connection, enter a complete key set and confirm the same-account assertion/phrase. Check access and reactivate explicitly. History remains attached to this account ID. Use a new connection for a different account; existing venue orders are not cancelled.",
             "For a preview, explicitly enable Demo. Actual active accounts turn Demo off; test environments remain clearly labeled.",
-            "For automated spot strategies, open Strategies and expand Run on a connected exchange. Both SIBYL_ALLOW_LIVE_TRADING and SIBYL_ALLOW_STRATEGY_EXECUTION must be enabled on the backend. Review the exact account, pair, budget and limits, then type the confirmation. Start with test funds. Pause/Stop do not cancel venue orders or liquidate holdings.",
+            "For automated spot strategies, open Strategies → Build strategy, choose an account and algorithm, then select Deploy strategy. Turn on Exchange strategy execution in Settings → Workspace first. Review the exact account, pair, budget and limits, then type the confirmation. Start with test funds. Pause/Stop do not cancel venue orders or liquidate holdings.",
         ],
     },
     "models": {
         "url": "/settings?tab=models",
         "steps": [
             "Choose API or Local and a ProtoLink provider.",
-            "Choose a predefined model or enter its custom ID. Save as workspace default applies to agents without an override; Save profile only keeps the default unchanged.",
-            "Expand Agent models to choose a provider and preset/custom model for Sibyl or any specialist. An override reuses its provider profile key/endpoint. Follow workspace default removes it; tool mode applies only to that selected agent.",
+            "Use Add a deployment for an API key or local endpoint. A provider can have multiple named deployments with different credentials. Added models shows which deployments are active. Edit and Delete affect only that deployment.",
+            "Choose a model during addition or later on the deployment card. Use Activate model on a configured deployment to make it the workspace default, or assign it to an individual agent. Check status sends a short API test; local servers have a runtime monitor.",
+            "Expand Agent models to select a named deployment for Sibyl or a specialist. Follow workspace default removes the override. Deleting a deployment clears its overrides and returns the workspace to tool mode if it was the default.",
             "For API providers, enter the key in Settings. For a local server, set the endpoint; for llama.cpp-local, supply an existing GGUF path.",
-            "For Ollama, use Check status to detect the server and installed models, Start Ollama for an installed local CLI, and the download/setup links if it is missing. Model installation is separate. Save to apply configuration to new turns; already queued/running requests keep their frozen team choices. No provider call is made just by saving. None leaves module snapshots available; Sibyl requires a model. Mock produces simulated answers.",
+            "For Ollama, use Check status to detect the server and installed models, Start Ollama for an installed local CLI, and the download/setup links if it is missing. Model installation is separate. Save a connection or change an assignment to apply configuration to new turns; already queued/running requests keep their frozen team choices. No provider call is made just by saving. None leaves module snapshots available; Sibyl requires a model. Mock produces simulated answers.",
         ],
     },
     "news": {
@@ -104,6 +105,7 @@ GUIDES = {
         "url": "/settings?tab=messaging",
         "steps": [
             "Messaging lets you talk to Sibyl through another app. Telegram, Discord private HTTP DMs, Slack Socket Mode, signed WhatsApp webhooks, paired IMAP/SMTP email and a local unofficial Signal bridge are implemented. Telegram can optionally send long replies and scheduled briefings as bounded UTF-8 text documents; incoming documents, local photo OCR and bounded speech transcription are opt-in with optional local processors. Scheduled briefings and per-rule alerts can select any of the six checked private text channels; enabling chat alone does not enable these deliveries.",
+            "Enabled messaging cards appear first in Settings → Messaging. Live activity shows connection checks, private messages as receipt metadata, and the recorded outcomes of replies, alerts and briefings. Click a message to review its processing status and delivery attempts. Use Check status to verify the provider, Pause to hold queued conversation work, or Stop to withdraw queued work while retaining the connection.",
             "Review message delivery opens actual queued text, the recorded private target and part outcomes. Withdraw queued remainders or record separate received/dismissed user reviews; admitted sends must finish first, and review never resends or changes native confirmation.",
             "Telegram: create a bot with BotFather, enter its token and your numeric user ID, save, Check bot, then Enable Telegram. Setup and enabling do not require an AI model. Open the bot’s private chat and press Start; help/status work immediately, while questions receive setup guidance until a model is active. WhatsApp needs a Meta business phone, explicit Graph version, signed public HTTPS callback /api/v1/webhooks/whatsapp and messages subscription. Email needs a dedicated TLS mailbox plus private pairing phrase in each subject; From alone is not authorization. For implemented channels save the private recipient and complete credentials, Check connection, then Enable private replies. Pause remains available during a model request; editing/removal requires pause. Sent receipts mean provider acceptance, not human receipt. Telegram attachments are separate opt-in preferences: PDF/text/Markdown import to My research, photo text needs local Tesseract and voice/audio needs local FFmpeg plus whisper-cli and a .bin model. No model/program is downloaded. Documents are retained; media originals are discarded after uncertain OCR/transcription. Native Wiki/Reporter tools read the retained citations. No group chats are processed.",
         ],
@@ -126,10 +128,12 @@ GUIDES = {
     "interface": {
         "url": "/settings?tab=interface",
         "steps": [
-            "In Settings → Interface, choose Light or Dark under Appearance.",
+            "In Settings → UI · UX, choose Light or Dark under Appearance.",
             "Under Navigation, choose Left or Bottom. The bottom dock stays visible while scrolling, and the page has room to scroll its last controls above it. More opens above the dock.",
             "Turn off Show labels for icon-only navigation in either dock and its More menu.",
-            "The choices apply immediately and are saved in this browser. Light and Left are the defaults.",
+            "Under Dock style, choose Glass, Porcelain, Graphite or Aurora. Use Dock shortcuts to pick which pages are pinned. Account is always pinned, and unpinned pages are available under More.",
+            "Under Page transition, choose Dock reveal, Slide, Soft zoom or Fade and use Preview to replay it. Dock reveal expands in a circle from the active button. Slide moves in from the dock edge and Fade stays in place. Device reduced motion suppresses animations.",
+            "The choices apply immediately and are saved in this browser. New browsers start with Light appearance, the Bottom dock, labels on and Soft zoom.",
         ],
     },
     "workspace": {
@@ -170,7 +174,7 @@ def create_agent(services: Services, **runtime) -> Agent:
             "connections": [item.model_dump(mode="json") for item in services.store.connections()],
             "mode": services.settings.mode,
             "market_exchange": services.settings.market_exchange,
-            "permissions": "Agents are read-only. Manual spot trading depends on provider support, API permissions and the server execution setting.",
+            "permissions": "Agents are read-only. Manual spot trading requires a supported provider, a trading-enabled API key and Manual spot trading enabled in Settings → Workspace.",
             "history_imports": services.account_sync.snapshot()["jobs"] if services.account_sync else [],
             "history_help": "Trade → Account history → Fills & imports. Sync resumes saved pages. Pause active work before Rescan available history to refresh older fees/fills within provider retention; retained observations are never deleted.",
             "history_scope": "Imports cover selected spot markets and provider retention, not reconciled account history or exchange P&L.",
@@ -269,7 +273,10 @@ def create_agent(services: Services, **runtime) -> Agent:
             **GUIDES["exchanges"],
             "required_fields": ["label", *fields],
             "key_storage": catalog["key_storage"],
-            "manual_execution_enabled": services.settings.allow_live_trading,
+            "manual_execution_enabled": services.strategies.execution.trading.manual_enabled()
+            if services.strategies.execution
+            else services.settings.allow_live_trading,
+            "execution_settings": "/settings?tab=workspace",
             "note": "Demo accepts no credentials." if spec.simulated else spec.note,
             "test_environment": spec.test_environment,
             "exchange": exchange_info,

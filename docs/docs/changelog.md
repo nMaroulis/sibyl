@@ -47,6 +47,43 @@ docker compose up --build
 
 ## Release notes
 
+## [2.5.0] - Unreleased
+
+### Added
+
+- News adds an optional AssetFeed connection for social mention counts and sentiment in Reporter, with encrypted key storage and an offline Demo mode.
+- Strategy Monitor separates run status from outstanding orders and retained holdings. Separately funded strategies can share an account and pair, with warnings during review and safeguards against crossing a tracked peer order.
+
+- Strategy studio starts with an account or feed, shares algorithm settings across backtest, paper, and exchange deployment, and places historical work in Experiments. Broker can explain the actual strategies and parameters from the same definitions used by the UI.
+
+- Strategies offers algorithm cards and a dedicated exchange setup with production and test accounts. Trade follows the selected execution account and pair, with optional live WebSocket depth and an explicit Binance comparison.
+
+- Settings → Workspace adds separate, persistent switches for manual spot orders and exchange strategies. Switching automation off pauses exchange runs. Trade and Strategies link to Workspace when their permission is off.
+
+- AI model settings supports multiple named deployments per provider, each with its own credentials and model selection. Cards show active routing, masked keys, connection checks, and full-width local runtime monitors.
+
+- Settings renames Interface to UI · UX and adds four page transitions with a live preview. Dock reveal expands from the selected button, Slide comes in from the dock edge, and Fade dissolves in place.
+- Navigation adds four dock finishes and lets you pin shortcuts in either dock position. Account stays pinned and unpinned shortcuts move to More.
+- Enabled messaging connections appear first and show a live timeline of connection checks, received messages, and reply, alert and briefing outcomes. Per-message logs explain recorded failures, and each card shows log storage and can clear settled diagnostics.
+
+- API model cards show recent request outcomes, recorded model calls, and available token totals. API deployments also have automatic context sizing and optional context and output limits in Advanced. Message logs show the model selected for the request.
+
+### Changed
+
+- Strategies puts Deploy first with an explicit real-funds or test-funds badge. The four-step builder shares one Amount across run modes and groups timeframe and indicator lookback in the market setup. Backtests can use the latest closed candles or a custom UTC date range with an exact saved input. They also model per-order caps, partial exits and the allocated-loss pause, with open-position valuation and limit evidence in Experiments. Order limits also apply to paper strategies. Strategy risk controls share one panel, and field help opens from small inline disclosures. The single-choice run selector keeps backtest results in the builder with starting and ending balances, performance ratios, saved experiment links, and run-specific Broker chat.
+
+- Refresh hosted AI model presets against current provider catalogs and use each custom endpoint's own model ID.
+
+- New browsers start with Light mode, the bottom dock, navigation labels enabled, and Soft zoom.
+
+### Fixed
+
+- OpenAI status checks and agent chats omit sampling parameters rejected by newer reasoning models. Supported OpenAI models use their published context windows instead of the generic fallback.
+
+- The floating bottom dock leaves scroll clearance below the workspace so the page ends cleanly and its last controls stay reachable.
+- More opens in one motion, with scrolling available when its shortcuts exceed the viewport.
+- Account gives Historical basket risk consistent spacing when collapsed and expanded, and uses compact status badges in Account balances.
+
 ## [2.4.0] - 2026-11-23
 
 :::note[Latest Release]

@@ -4,16 +4,18 @@ import json
 import math
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from sibyl.credentials.vault import CredentialVault
 from sibyl.exchanges.catalog import exchange_spec
 from sibyl.exchanges.data import DEMO_BALANCES
 from sibyl.models import Connection, ConnectionCreate, OrderRequest
+
+TradingPermission = Literal["manual_spot_trading", "exchange_strategy_execution"]
 
 
 class Store:
@@ -184,6 +186,24 @@ class Store:
                 )
             return True
 
+    def trading_permission(
+        self, name: TradingPermission, *, default: bool, db: sqlite3.Connection | None = None
+    ) -> bool:
+        """Resolve a workspace permission inside the order transaction when provided."""
+        with self.db() if db is None else nullcontext(db) as connection:
+            row = connection.execute("SELECT value FROM workspace_settings WHERE key=?", (name,)).fetchone()
+        return default if row is None else row[0] == "true"
+
+    def save_trading_permission(
+        self, name: TradingPermission, enabled: bool, *, db: sqlite3.Connection | None = None
+    ) -> None:
+        """Persist a permission using the SQLite write lock shared with order admission."""
+        with self.db() if db is None else nullcontext(db) as connection:
+            connection.execute(
+                "INSERT INTO workspace_settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (name, "true" if enabled else "false"),
+            )
+
     def data_profile(self, name: str) -> dict:
         """Decrypt one server-owned data-source profile, never exposed directly by routes."""
         with self.vault.lock:
@@ -241,17 +261,52 @@ class Store:
                     (provider, encrypted),
                 )
                 if activate or fallback_to_tools:
-                    db.execute(
-                        "INSERT INTO workspace_settings VALUES ('llm_provider', ?) ON CONFLICT(key) "
-                        "DO UPDATE SET value = excluded.value",
-                        ("none" if fallback_to_tools else provider,),
+                    self._set_default_model(
+                        db,
+                        "none" if fallback_to_tools else provider,
+                        "" if fallback_to_tools else profile.get("model", ""),
                     )
-                    model = "" if fallback_to_tools else profile.get("model", "")
-                    db.execute(
-                        "INSERT INTO workspace_settings VALUES('llm_default_model',?) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (self.cipher.encrypt(json.dumps(model).encode()),),
+
+    def delete_model_profile(self, reference: str, *, is_default: bool) -> None:
+        """Remove one encrypted deployment and clear its routing references atomically."""
+        with self.vault.lock, self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM model_profiles WHERE provider=?", (reference,))
+            if is_default:
+                self._set_default_model(db, "none", "")
+            row = db.execute("SELECT value FROM workspace_settings WHERE key='data:agent-models'").fetchone()
+            if row is not None:
+                assignments = json.loads(self.cipher.decrypt(row[0]))
+                kept = {
+                    agent: choice
+                    for agent, choice in assignments["agents"].items()
+                    if (choice.get("deployment") or choice["provider"]) != reference
+                }
+                if len(kept) != len(assignments["agents"]):
+                    encrypted = self.cipher.encrypt(
+                        json.dumps({"revision": assignments["revision"] + 1, "agents": kept}).encode()
                     )
+                    db.execute(
+                        "UPDATE workspace_settings SET value=? WHERE key='data:agent-models'", (encrypted,)
+                    )
+
+    def select_default_model(self, provider: str, model: str) -> None:
+        """Change the workspace default without updating the provider profile."""
+        with self.vault.lock, self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._set_default_model(db, provider, model)
+
+    def _set_default_model(self, db: sqlite3.Connection, provider: str, model: str) -> None:
+        db.execute(
+            "INSERT INTO workspace_settings VALUES ('llm_provider', ?) ON CONFLICT(key) "
+            "DO UPDATE SET value = excluded.value",
+            (provider,),
+        )
+        db.execute(
+            "INSERT INTO workspace_settings VALUES('llm_default_model',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (self.cipher.encrypt(json.dumps(model).encode()),),
+        )
 
     def connections(self) -> list[Connection]:
         """Return connection metadata without selecting encrypted credential columns."""

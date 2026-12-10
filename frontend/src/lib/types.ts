@@ -7,10 +7,13 @@ export type Source = {
   environment?: string;
   capabilities?: { candles: boolean; order_book: boolean };
 };
+export type TradingPermission = { enabled: boolean; locked: boolean };
 export type System = {
   version: string;
   mode: 'demo' | 'live';
   execution: 'paper';
+  manual_spot_trading: TradingPermission;
+  exchange_strategy_execution: TradingPermission;
   allow_live_trading: boolean;
   allow_strategy_execution: boolean;
   llm_provider: string;
@@ -183,6 +186,12 @@ export type Strategy = {
   tag: string;
   description: string;
   risk: string;
+  parameters: string[];
+  guide: { idea: string; entry: string; exit: string; tradeoff: string };
+};
+export type StrategyOrderLimits = {
+  max_order_quote: number;
+  max_loss_pct: number;
 };
 export type StrategyParams = {
   strategy: string;
@@ -212,6 +221,7 @@ export type StrategyParams = {
   stop_loss_pct?: number | null;
   take_profit_pct?: number | null;
   max_trades?: number | null;
+  backtest_limits?: StrategyOrderLimits;
 };
 export type Performance = {
   sharpe: number;
@@ -306,6 +316,20 @@ export type Backtest = Source & {
   curve: Point[];
   fills: Fill[];
   execution: string;
+  execution_limits?: StrategyOrderLimits & {
+    capped_orders: number;
+    partial_exits: number;
+    loss_pause: { timestamp: string; equity: number; threshold: number } | null;
+    ending_cash: number;
+    realized_pnl: number;
+    open_position: {
+      quantity: number;
+      price: number;
+      market_value: number;
+      cost_basis: number;
+      unrealized_pnl: number;
+    } | null;
+  };
   parameters: StrategyParams;
 };
 export type Job = Source & {
@@ -322,7 +346,9 @@ export type Job = Source & {
   ownership_event_count?: number;
   archived_at?: string;
   unresolved_orders?: { id: string; reconciliation?: string }[];
+  pending?: { key: string } | null;
   risk_locked?: boolean;
+  paper_loss_pause?: { timestamp: string; equity: number; threshold: number };
   fee_assets?: Record<string, number>;
   unvalued_fees?: Record<string, number>;
   foreign_fees_quote?: number;
@@ -380,7 +406,7 @@ export type Job = Source & {
   metrics?: Performance;
   curve?: Point[];
   id: string;
-  parameters: StrategyParams;
+  parameters: StrategyParams & { order_limits?: StrategyOrderLimits };
   status: string;
   cash: number;
   quantity: number;
@@ -785,8 +811,12 @@ export type ModelProvider = {
   installed: boolean;
   extra: string;
   docs_url: string;
+  context_windows: Record<string, number>;
+  supports_output_limit: boolean;
 };
 export type ModelProfile = {
+  models: string[];
+  key_preview: string;
   context_window?: number;
   model: string;
   base_url: string;
@@ -797,7 +827,7 @@ export type ModelProfile = {
 export type AgentModelSelection = {
   id: string;
   name: string;
-  selection: { provider: string; model: string } | null;
+  selection: { provider: string; model?: string; deployment?: string } | null;
   provider: string;
   model: string;
   inherited: boolean;
@@ -805,9 +835,29 @@ export type AgentModelSelection = {
   reason: string;
   simulated: boolean;
 };
+export type ModelDeployment = {
+  id: string;
+  provider: string;
+  name: string;
+  model: string;
+  legacy_models: string[];
+  base_url: string;
+  context_window: number | null;
+  auto_context_window: number | null;
+  max_output_tokens: number | null;
+  key_source: ModelProfile['key_source'];
+  key_preview: string;
+  default: boolean;
+  agents: string[];
+  reason: string;
+  removable: boolean;
+};
+
 export type ModelWorkspace = {
   active_provider: string;
   active_model: string;
+  active_deployment: string | null;
+  deployments: ModelDeployment[];
   source: 'workspace' | 'environment';
   profiles: Record<string, ModelProfile>;
   providers: ModelProvider[];

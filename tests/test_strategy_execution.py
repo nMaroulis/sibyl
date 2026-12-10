@@ -413,7 +413,7 @@ def test_server_flags_and_wrong_expired_confirmation_are_enforced(execution):
     with pytest.raises(ValueError, match="Type START TEST"):
         strategies.execution.start(review["id"], "yes")
     trading.market.settings.allow_strategy_execution = False
-    with pytest.raises(ValueError, match="SIBYL_ALLOW_STRATEGY_EXECUTION"):
+    with pytest.raises(ValueError, match="Exchange strategy execution is off"):
         strategies.execution.start(review["id"], review["confirmation"])
     trading.market.settings.allow_strategy_execution = True
     review["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
@@ -424,12 +424,89 @@ def test_server_flags_and_wrong_expired_confirmation_are_enforced(execution):
     assert not native.calls
 
 
-def test_pair_conflicts_and_portfolio_cash_allocations_are_checked(execution):
-    strategies, _, native, connection = execution
-    start(execution)
-    with pytest.raises(ValueError, match="account/pair"):
+def test_same_pair_review_warns_and_starts_a_separately_funded_run(execution):
+    strategies, trading, native, connection = execution
+    first, _ = start(execution)
+    native.free["USDT"] = 1500
+    with pytest.raises(ValueError, match="other strategy allocations"):
         strategies.execution.preview(request(connection))
-    assert not native.calls
+    native.free["USDT"] = 2000
+    native.fetch_balance = lambda: {"free": native.free, "total": native.free}
+
+    second, review = start(execution)
+    assert review["related_runs"] == [
+        {
+            "id": first["id"],
+            "status": "running",
+            "strategy": "ema",
+            "quantity": 0.0,
+            "outstanding_orders": 0,
+        }
+    ]
+    assert second["id"] != first["id"] and not native.calls
+
+    native.clock += 60
+    strategies.tick()
+    first_intent = strategies.execution._intent(strategies.journal.job(first["id"]))
+    second_intent = strategies.execution._intent(strategies.journal.job(second["id"]))
+    assert first_intent["exchange_order_id"] != second_intent["exchange_order_id"]
+    assert first_intent["strategy_job_id"] == first["id"]
+    assert second_intent["strategy_job_id"] == second["id"]
+    native.settle(second_intent["exchange_order_id"])
+    reconcile(trading, second_intent["id"])
+    strategies.status(first["id"], "stopped")
+    strategies.tick()
+    assert strategies.journal.job(first["id"])["quantity"] == 0
+    assert strategies.journal.job(second["id"])["quantity"] > 0
+
+    native.free["USDT"] = 5000
+    next_review = strategies.execution.preview(request(connection))
+    first_summary = next(row for row in next_review["related_runs"] if row["id"] == first["id"])
+    assert first_summary["status"] == "stopped" and first_summary["outstanding_orders"] == 1
+
+
+def test_same_pair_peer_order_cannot_self_cross(execution, monkeypatch):
+    strategies, trading, native, _ = execution
+    monkeypatch.setattr(native, "fetch_balance", lambda: {"free": native.free, "total": native.free})
+    first, _ = start(execution)
+    second, _ = start(execution)
+    native.clock += 60
+    strategies.tick()
+    second_entry = strategies.execution._intent(strategies.journal.job(second["id"]))
+    native.settle(second_entry["exchange_order_id"])
+    reconcile(trading, second_entry["id"])
+
+    monkeypatch.setattr(runner, "signals", lambda frame, *args: pd.Series([-1] * len(frame)))
+    native.clock += 60
+    strategies.tick()
+    assert [call[0] for call in native.calls] == ["buy", "buy"]
+    assert strategies.journal.job(first["id"])["status"] == "running"
+    blocked = strategies.journal.job(second["id"])
+    assert blocked["status"] == "paused"
+    assert "would cross an outstanding order from another strategy" in blocked["error"]
+
+
+def test_shared_native_positions_require_aggregate_backing(execution, monkeypatch):
+    strategies, trading, native, _ = execution
+    observed = {"free": native.free, "total": {"BTC": 50}}
+    monkeypatch.setattr(native, "fetch_balance", lambda: observed)
+    runs = [start(execution)[0] for _ in range(2)]
+    native.clock += 60
+    strategies.tick()
+    for run in runs:
+        intent = strategies.execution._intent(strategies.journal.job(run["id"]))
+        native.settle(intent["exchange_order_id"], quantity=1)
+        reconcile(trading, intent["id"])
+    strategies.tick()
+    assert all(strategies.journal.job(run["id"])["quantity"] == 1 for run in runs)
+
+    observed["total"]["BTC"] = 1.5  # It covers either strategy but not both.
+    native.clock += 60
+    strategies.tick()
+    for run in runs:
+        job = strategies.journal.job(run["id"])
+        assert job["status"] == "paused" and "no longer back" in job["error"]
+    assert len(native.calls) == 2
 
 
 def test_support_inventory_and_invalid_api_payloads(client):
@@ -554,9 +631,11 @@ def test_provider_failures_never_expose_private_exception_text(execution, monkey
     assert current["status"] == "paused" and "PRIVATE-KEY" not in json.dumps(current)
 
 
-def test_full_http_approval_creates_one_scoped_job(client, monkeypatch):
+def test_full_http_approval_creates_one_scoped_job(manual_client, monkeypatch):
+    client = manual_client
     services = client.app.state.services
-    services.settings.allow_live_trading = services.settings.allow_strategy_execution = True
+    toggle = "/api/v1/workspace/exchange-strategy-execution"
+    options = "/api/v1/strategies/exchange/options"
     connection = services.store.add_connection(
         ConnectionCreate(exchange="binance-testnet", label="API fixture", api_key="FAKE", secret="FAKE")
     )
@@ -564,7 +643,16 @@ def test_full_http_approval_creates_one_scoped_job(client, monkeypatch):
     services.market._clients[connection.id] = native
     monkeypatch.setattr(venue, "time", SimpleNamespace(time=lambda: native.clock))
     body = request(connection).model_dump()
-    review = client.post("/api/v1/strategies/exchange/preview", json=body)
+    assert not client.get(options).json()["server_enabled"]
+    preview = "/api/v1/strategies/exchange/preview"
+    assert client.post(preview, json=body).status_code == 400
+    assert client.post(toggle, json={"enabled": "true"}).status_code == 422
+    assert client.post(toggle, json={"enabled": True}).json() == {"enabled": True, "locked": False}
+    assert client.get(options).json()["enabled"]
+    system = client.get("/api/v1/system").json()
+    assert system["exchange_strategy_execution"]["enabled"]
+    assert not system["manual_spot_trading"]["enabled"]
+    review = client.post(preview, json=body)
     assert review.status_code == 200 and not native.calls
     approval = review.json()
     url = f"/api/v1/strategies/exchange/reviews/{approval['id']}/start"
@@ -573,7 +661,16 @@ def test_full_http_approval_creates_one_scoped_job(client, monkeypatch):
     second = client.post(url, json={"confirmation": approval["confirmation"]})
     assert first.status_code == second.status_code == 201
     assert first.json()["id"] == second.json()["id"]
-    assert client.get(f"/api/v1/strategies/jobs/{first.json()['id']}").json()["job"]["mode"] == "exchange"
+    identity = first.json()["id"]
+    path = f"/api/v1/strategies/jobs/{identity}"
+    assert client.get(path).json()["job"]["mode"] == "exchange"
+
+    assert client.post(toggle, json={"enabled": False}).json()["enabled"] is False
+    assert client.get(path).json()["job"]["status"] == "paused"
+    assert client.post(f"{path}/resume").status_code == 400
+    assert client.post(toggle, json={"enabled": True}).json()["enabled"]
+    assert client.get(path).json()["job"]["status"] == "paused"
+    assert services.store.trading_permission("exchange_strategy_execution", default=False)
     assert not native.calls
 
 

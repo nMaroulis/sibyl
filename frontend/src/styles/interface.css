@@ -17,6 +17,12 @@
   font-size: 13px;
   font-weight: 600;
 }
+.interface-settings > .interface-group > legend {
+  margin-bottom: 12px;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
 .interface-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -196,6 +202,59 @@
   background: color-mix(in srgb, var(--preview-surface) 84%, transparent);
 }
 
+.interface-transition {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.interface-transition-option {
+  padding-block: 12px;
+}
+.interface-transition-option strong,
+.interface-transition-option small {
+  display: block;
+}
+.interface-transition-option small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.interface-motion-sample {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  padding: 8px;
+  background: var(--surface);
+}
+.interface-motion-sample > .interface-preview {
+  flex: 1;
+  min-height: 74px;
+}
+.interface-motion-play {
+  align-self: flex-end;
+}
+.interface-motion-reduced {
+  display: none;
+}
+@media (max-width: 620px) {
+  .interface-transition {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .interface-motion-play {
+    display: none;
+  }
+  .interface-motion-reduced {
+    display: block;
+  }
+}
+
 /* Keep the dock geometry and the page's scroll clearance tied to one set of sizes. */
 :root[data-navigation='bottom'] {
   --bottom-dock-height: 62px;
@@ -204,35 +263,39 @@
   --bottom-dock-clearance: calc(var(--bottom-dock-height) + var(--bottom-dock-offset) + 14px);
   scroll-padding-bottom: var(--bottom-dock-clearance);
 }
+[data-navigation='bottom'] .app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
 [data-navigation='bottom'] .workspace-layout {
+  flex: 1;
   grid-template-columns: minmax(0, 1fr);
   padding-inline: max(12px, var(--bottom-dock-edge));
+  padding-bottom: var(--bottom-dock-clearance);
 }
 [data-navigation='bottom'] .workspace-surface {
   grid-column: 1;
-  padding-bottom: var(--bottom-dock-clearance);
+  align-self: stretch;
+  min-height: 0;
 }
 [data-navigation='bottom'] .toast {
   bottom: var(--bottom-dock-clearance);
 }
 [data-navigation='bottom'] .side-dock {
-  --glass-fill: #f5f8fce8;
-  --glass-gradient: linear-gradient(165deg, #ffffff8c, #f7fbff38 64%, #dfeafa60);
-  --glass-edge: #ffffffdb;
-  --glass-shadow: 0 12px 32px #263b5c32, 0 2px 5px #263b5c16, inset 0 1px 0 #fffd;
   position: fixed;
   z-index: 40;
   inset: auto auto var(--bottom-dock-offset) 50%;
   transform: translateX(-50%);
-  width: min(680px, calc(100% - 2 * var(--bottom-dock-edge)));
+  width: min(
+    calc(14px + 74px * var(--dock-slots)),
+    820px,
+    calc(100% - 2 * var(--bottom-dock-edge))
+  );
   height: var(--bottom-dock-height);
   flex-direction: row;
   gap: 2px;
   padding: 6px;
-  border: 1px solid var(--glass-edge);
-  border-radius: 999px;
-  background: var(--glass-gradient), var(--glass-fill);
-  box-shadow: var(--glass-shadow);
 }
 [data-navigation='bottom'] .dock-selection {
   display: none;
@@ -254,6 +317,10 @@
 [data-navigation='bottom'] .dock-item .dock-label {
   opacity: 1;
   font-size: 10px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 [data-navigation='bottom'] .dock-item::before,
 [data-navigation='bottom'] .dock-item::after {
@@ -264,68 +331,18 @@
   translate: none;
   border-radius: inherit;
 }
-[data-navigation='bottom'] .dock-item::after {
-  background: linear-gradient(150deg, #b6cbeeae, #e5f0ffcf);
-}
-[data-navigation='bottom'] .dock-item.dock-sibyl::after {
-  background: linear-gradient(145deg, #b3c5efc9, #dfd0f2da);
-}
-[data-navigation='bottom'] .dock-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
 [data-navigation='bottom'] .dock-more-panel {
-  inset: auto 0 calc(100% + 10px) auto;
-  translate: none;
-  width: min(272px, 100%);
+  --more-enter-from: translateY(6px);
+  inset: auto auto calc(100% + 10px) 50%;
+  translate: -50% 0;
+  width: min(272px, calc(100vw - 2 * var(--bottom-dock-edge)));
   max-height: calc(100dvh - var(--bottom-dock-clearance) - 12px);
-  overflow-y: auto;
-  clip-path: none;
-  transform: translateY(7px);
-  border-color: var(--glass-edge);
-  background: var(--glass-gradient), var(--glass-fill);
-  box-shadow: var(--glass-shadow);
-}
-[data-navigation='bottom'] .dock-more-panel[data-open='true'] {
-  transform: none;
 }
 [data-navigation='bottom'] .dock-more-link {
   --dock-center-shift: 0px;
-  transform: translateY(4px);
 }
 [data-navigation='bottom'] .dock-more-link .dock-label {
   opacity: 1;
-}
-[data-navigation='bottom'] .dock-more-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-[data-navigation='bottom'] .dock-more-panel[data-open='true'] .dock-more-link {
-  transform: none;
-}
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  [data-navigation='bottom'] .side-dock {
-    --glass-fill: #ecf4ff64;
-  }
-  /* Keep the blur on a sibling layer so the More panel can blur its own backdrop. */
-  [data-navigation='bottom'] .side-dock::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-  }
-  [data-navigation='bottom'] .side-dock::before,
-  [data-navigation='bottom'] .dock-more-panel {
-    -webkit-backdrop-filter: blur(22px) saturate(1.55);
-    backdrop-filter: blur(22px) saturate(1.55);
-  }
-  [data-navigation='bottom'] .side-dock {
-    background: none;
-  }
-  [data-navigation='bottom'] .side-dock::before {
-    background: var(--glass-gradient), var(--glass-fill);
-  }
 }
 @media (max-width: 580px) {
   :root[data-navigation='bottom'] {
