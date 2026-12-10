@@ -47,7 +47,13 @@ docker compose up --build
 
 ## Release notes
 
-## [2.5.0] - Unreleased
+## [2.5.0] - 2026-12-10
+
+:::note[Latest Release]
+
+Version 2.5.x focuses on resolving issues in both backend and frontend based on rigorous testing.
+
+:::
 
 ### Added
 
@@ -86,7 +92,7 @@ docker compose up --build
 
 ## [2.4.0] - 2026-11-23
 
-:::note[Latest Release]
+:::note[Release summary]
 
 Account and Trade can import more exchange activity, track FIFO cost basis across pairs, and reconcile fills and funding with clearer coverage limits. More exchanges support reviewed spot orders and recovery after an uncertain submission. Strategies adds shared exposure and loss controls, while the Portfolio lab and optional Optuna tuning expand what you can test on historical data.
 
