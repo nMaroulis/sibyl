@@ -51,6 +51,9 @@ docker compose up --build
 
 ### Added
 
+- News adds an optional AssetFeed connection for social mention counts and sentiment in Reporter, with encrypted key storage and an offline Demo mode.
+- Strategy Monitor separates run status from outstanding orders and retained holdings. Separately funded strategies can share an account and pair, with warnings during review and safeguards against crossing a tracked peer order.
+
 - Strategy studio starts with an account or feed, shares algorithm settings across backtest, paper, and exchange deployment, and places historical work in Experiments. Broker can explain the actual strategies and parameters from the same definitions used by the UI.
 
 - Strategies offers algorithm cards and a dedicated exchange setup with production and test accounts. Trade follows the selected execution account and pair, with optional live WebSocket depth and an explicit Binance comparison.

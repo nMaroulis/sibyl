@@ -254,7 +254,10 @@ def test_native_specialists_explain_new_controls_and_read_recorded_status(client
     from test_agent_guidance import forbid_reads, tool_call
 
     forbid_reads(client, monkeypatch)
-    assert tool_call(client, "broker", "strategy_help", topic="benchmarks")["url"] == "/strategies"
+    assert (
+        tool_call(client, "broker", "strategy_help", topic="benchmarks")["url"]
+        == "/strategies?view=experiments"
+    )
     assert tool_call(client, "chronos", "page_help", topic="portability")["url"] == "/forecast?tab=models"
     policy = tool_call(client, "technician", "notification_history")
     assert policy["policy"]["enabled"] is False and policy["url"] == "/alerts?tab=inbox"

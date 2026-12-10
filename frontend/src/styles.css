@@ -3147,9 +3147,19 @@ details[open] > summary {
     width: 92px;
   }
   .topbar-context {
+    min-width: 0;
     margin-left: auto;
   }
+  .workspace-account-status {
+    min-width: 0;
+  }
+  .workspace-account-status .badge {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .topbar-actions {
+    flex-shrink: 0;
     gap: 1px;
     margin-left: 0;
   }

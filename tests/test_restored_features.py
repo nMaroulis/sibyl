@@ -295,7 +295,9 @@ def test_paper_risk_uses_closed_price_but_fills_at_observed_quote(settings, stor
     result = service.jobs()[0]
     assert result["fills"][-1]["side"] == "sell"
     assert result["fills"][-1]["price"] == 105
-    assert result["fills"][-1]["reason"] == "Stop loss at observed close"
+    assert result["fills"][-1]["reason"] == (
+        "Stop loss at observed close Round-trip limit reached; run completed."
+    )
     assert result["status"] == "completed"
     assert result["quantity"] == 0
     with pytest.raises(ValueError, match="completed|Completed"):

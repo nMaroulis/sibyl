@@ -540,7 +540,7 @@ test('account balances and future features have explicit boundaries', async ({ p
 
 test('news summaries and trading reports expose real data scope', async ({ page }) => {
   await page.goto('/news');
-  await page.getByLabel('Summary', { exact: true }).selectOption('extractive');
+  await page.getByRole('combobox', { name: 'Summary', exact: true }).selectOption('extractive');
   await expect(
     page.getByRole('heading', { name: 'The tone of this selection', exact: true }),
   ).toBeVisible();
