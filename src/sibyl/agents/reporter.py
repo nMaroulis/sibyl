@@ -127,6 +127,22 @@ def create_agent(services: Services, **runtime) -> Agent:
             selected("news_mode", None, research.news_service.default_mode), refresh=False
         )
 
+    def crowd_attention(
+        asset: str | None = None,
+        days: Literal[7, 30, 90] | None = None,
+    ) -> dict:
+        """Read how much a coin is talked about and how bullish the talk is, from AssetFeed.
+
+        Omit asset to follow the page symbol (BTC/USDT reads as BTC). Returns mentions per day with
+        the latest day against the usual level, the AssetFeed sentiment index (0 very bearish, 100
+        very bullish), attribution and a fresh, stale or unavailable status. Disclose stale or missing
+        data. These are attention and text tone, not price direction or a trading signal. Use it when crowd
+        attention or social interest is the question: each call makes two requests to AssetFeed.
+        """
+        return research.attention.read(
+            selected("symbol", asset, "BTC/USDT"), selected("attention_days", days, 30), refresh=True
+        )
+
     def page_help(topic: Topic = "overview") -> dict:
         """Explain how to use News: sources, full articles, filters, sentiment, Fear & Greed or AI setup.
 
@@ -143,6 +159,7 @@ def create_agent(services: Services, **runtime) -> Agent:
             read_article,
             news_sources,
             fear_and_greed,
+            *([crowd_attention] if research.attention.configured else []),
             Tool.from_callable(page_help, sync_execution="inline"),
             *research_tools(services.library),
         ],

@@ -95,3 +95,13 @@ Changing collector version or search query triggers a new collection without reu
 The raw value must be an integer from 0 to 100. Unrecognized classifications, future dates, repeated dates and malformed or empty responses are rejected. Comparisons look up yesterday, seven days ago and 29 days ago by date; missing days remain unavailable. Public observations persist in the news database's `observations` table. The client caches for one hour, retains previous observations on failure and marks them stale. A response more than two days behind, or a cached check more than two hours old, is also marked stale. Total failure produces unavailable values, never a sample fallback.
 
 Alternative.me attribution and its link appear immediately beside the displayed index, including the provider's observation date. The index is Bitcoin-focused market mood, separate from VADER's article language polarity. Reporter can inspect the cached index through its briefing evidence without initiating another index fetch. No weights, classifications or prices are invented from the headlines.
+
+## Crowd attention (optional)
+
+`news/attention.py` can read how often a coin is discussed by people, from the AssetFeed public API (`/api/v2/get_chart_data`). It is off until `SIBYL_ASSETFEED_API_KEY` is set. Without a key nothing is requested and Reporter does not get the `crowd_attention` tool.
+
+The tool returns two daily series for the selected asset over 7, 30 or 90 days: mention counts and a mood index from 0 (very bearish) to 100 (very bullish). A mention spike is reported only when the latest day is at least twice the average of the earlier days and that average is at least five. Days with too few posts have no mood value and are never shown as zero.
+
+The reader follows the same rules as the Fear & Greed index. Results are cached for fifteen minutes, a failed refresh keeps the last good data marked stale, and total failure returns an unavailable status with a plain reason, never invented values. Answers are validated strictly (shape, dates, ranges, series length) and rejected when they do not fit. The key goes only in the `Authorization: Bearer` header and is never part of a result. A coin without an index keeps its mentions. The numbers describe crowd attention, not price direction, and are not a trading signal; AssetFeed is named as the source in the result.
+
+Each call makes two AssetFeed requests (one per series), so the tool description tells Reporter to use it when crowd attention or social interest is the question.

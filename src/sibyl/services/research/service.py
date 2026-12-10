@@ -9,6 +9,7 @@ from sibyl.blockchain.bitcoin import BitcoinExplorer
 from sibyl.blockchain.ethereum import EthereumExplorer
 from sibyl.config import Settings
 from sibyl.news import NewsService
+from sibyl.news.attention import AssetFeedAttention
 from sibyl.news.fear_greed import FearGreed
 from sibyl.services.markets.analytics import performance_metrics
 from sibyl.services.research.crypto_library import CryptoLibrary
@@ -102,6 +103,7 @@ class Research:
         self.crypto = CryptoLibrary(settings.data_dir)
         self.news_service = NewsService(settings, data_settings=data_settings)
         self.fear_greed = FearGreed(self.news_service.repository)
+        self.attention = AssetFeedAttention(settings.assetfeed_api_key.get_secret_value())
 
     def knowledge(self, query: str = "") -> list[dict]:
         """Rank a small curated glossary by matching query terms; no embedding claim."""
