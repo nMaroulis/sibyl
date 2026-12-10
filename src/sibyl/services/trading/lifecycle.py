@@ -22,6 +22,27 @@ TERMINAL = {"closed", "canceled", "expired", "rejected"}
 OPEN = {"open", "submitted", "pending", "unknown", "submitting"}
 
 
+def crosses_strategy_order(db, intent) -> bool:
+    """Check whether the new limit can match a tracked peer on its account and pair."""
+    request = intent["request"]
+    prices = db.execute(
+        "SELECT json_extract(payload,'$.request.limit_price') FROM exchange_orders "
+        "WHERE json_extract(payload,'$.request.connection_id')=? "
+        "AND json_extract(payload,'$.request.symbol')=? "
+        "AND json_extract(payload,'$.strategy_job_id')<>? "
+        "AND json_extract(payload,'$.request.side')<>? "
+        "AND json_extract(payload,'$.status') IN ('open','pending','submitted','submitting','unknown')",
+        (request["connection_id"], request["symbol"], intent["strategy_job_id"], request["side"]),
+    )
+    limit = request.get("limit_price")
+    return any(
+        limit is None
+        or peer_limit is None
+        or (limit >= peer_limit if request["side"] == "buy" else limit <= peer_limit)
+        for (peer_limit,) in prices
+    )
+
+
 def now() -> str:
     """Use aware timestamps for review expiry and human-readable observation times."""
     return datetime.now(UTC).isoformat()

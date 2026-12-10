@@ -628,12 +628,14 @@
   inset: 3px;
   border: 1px solid light-dark(#ffffffdb, #ffffff2e);
   border-radius: 999px;
-  background: linear-gradient(
-    165deg,
-    light-dark(#fffffff2, #ffffff21),
-    light-dark(#ffffffa8, #ffffff13)
-  );
-  box-shadow: 0 1px 4px light-dark(#1722301a, #00000038);
+  background:
+    radial-gradient(ellipse at 15% -15%, light-dark(#fff, transparent), transparent 58%),
+    radial-gradient(ellipse at 91% 118%, light-dark(#fff, transparent), transparent 44%),
+    linear-gradient(165deg, light-dark(#ffffffda, #ffffff21), light-dark(#ffffff68, #ffffff13));
+  box-shadow:
+    inset 0 1px 1px light-dark(#fff, transparent),
+    inset 0 -2px 4px light-dark(#74829124, transparent),
+    0 1px 4px light-dark(#1722301a, #00000038);
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
   transition: transform 170ms cubic-bezier(0.22, 0.74, 0.24, 1);

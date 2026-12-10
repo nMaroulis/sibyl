@@ -35,7 +35,8 @@ import { ClosePosition } from './strategies/close-position';
 import { LiquidationPlan } from './strategies/liquidation-plan';
 import { PositionOwnership } from './strategies/position-ownership';
 import { exportCSV, number, post, refresh } from '../lib/api';
-import { date, formatted, monitorURL, runName, tone } from '../lib/strategy-monitor';
+import { date, formatted, monitorURL, runName, runStatus } from '../lib/strategy-monitor';
+import { StrategyRunFootprint, StrategyRunState } from './strategies/run-state';
 import { useResource } from '../lib/hooks';
 import type { Job, Strategy, StrategyMonitorData } from '../lib/types';
 import type { StrategyControl } from '../lib/strategy-controls';
@@ -139,7 +140,8 @@ export function StrategyMonitor({
           )}
           {jobs.map((item) => (
             <option key={item.id} value={item.id}>
-              {runName(item, catalog)} · {item.parameters.symbol} · {item.id.slice(0, 8)}
+              {runStatus(item.status)} · {runName(item, catalog)} · {item.parameters.symbol} ·{' '}
+              {item.account ?? 'Paper'} · {item.id.slice(0, 8)}
             </option>
           ))}
         </select>
@@ -147,10 +149,6 @@ export function StrategyMonitor({
       <Panel className="monitor-run-header">
         <div>
           <div className="monitor-run-topline">
-            <span
-              className={`monitor-status-dot ${job.status === 'running' && !stale ? 'active' : ''}`}
-            />
-            <Badge tone={tone(job.status)}>{job.status}</Badge>
             <Badge tone={exchangeRun ? (job.environment === 'test' ? 'sand' : 'rose') : 'neutral'}>
               {exchangeRun
                 ? `${job.environment === 'test' ? 'Test' : 'Real'} exchange funds`
@@ -161,8 +159,13 @@ export function StrategyMonitor({
           <h2>{runName(job, catalog)}</h2>
           <p>
             {job.parameters.symbol} <span>·</span> {job.parameters.timeframe ?? '1d'} candles{' '}
-            <span>·</span> Run {job.id.slice(0, 8)}
+            {exchangeRun && job.account && <> · {job.account}</>} <span>·</span> Run{' '}
+            {job.id.slice(0, 8)}
           </p>
+          <div className="monitor-run-status-summary">
+            <StrategyRunState job={job} />
+            {exchangeRun && <StrategyRunFootprint job={job} />}
+          </div>
           <small>
             Started {date(job.created_at)} · Last worker check {date(job.checked_at)}
           </small>
@@ -220,9 +223,6 @@ export function StrategyMonitor({
           {exchangeRun && terminal && <LiquidationPlan job={job} live={live} />}
         </div>
       </Panel>
-      {exchangeRun && <PositionOwnership key={job.id} job={job} />}
-      {exchangeRun && <ExchangeRunEvidence job={job} />}
-      {exchangeRun && <RunPerformance key={job.id} job={job} interval={live ? 15000 : 0} />}
       {monitor.error && (
         <div className="inline-alert" role="alert">
           Could not refresh: {monitor.error}. Showing the last received snapshot.
@@ -275,6 +275,9 @@ export function StrategyMonitor({
           )}
         </div>
       )}
+      {exchangeRun && <PositionOwnership key={job.id} job={job} />}
+      {exchangeRun && <ExchangeRunEvidence job={job} />}
+      {exchangeRun && <RunPerformance key={job.id} job={job} interval={live ? 15000 : 0} />}
       {!job.statistics_complete && (
         <div className="monitor-notice">
           {job.ownership_event_count ? (

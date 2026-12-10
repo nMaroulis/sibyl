@@ -1,4 +1,5 @@
 import '../styles/strategy-setup.css';
+import '../styles/strategy-monitor-state.css';
 import { PortfolioResearch } from '../components/strategies/portfolio-research';
 import { CustomStrategies } from '../components/strategies/custom-strategies';
 import { BenchmarkComparison } from '../components/strategies/benchmark-comparison';

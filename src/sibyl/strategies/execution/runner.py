@@ -117,7 +117,7 @@ class ExchangeStrategies:
                 for row in self.store.connections()
                 if row.exchange != "demo"
             ],
-            "execution": "Price-capped GTC limits with optional approved, best-effort local expiry. Pending orders block submissions. Pause/Stop request no immediate cancellation; approved expiry continues. Stop & cancel retains holdings. Selling a retained position requires a separate Close position approval.",
+            "execution": "Price-capped GTC limits with optional approved, best-effort local expiry. A run waits for its pending orders. Orders that could cross a tracked strategy order on the same account and pair are blocked. Pause/Stop request no immediate cancellation; approved expiry continues. Stop & cancel retains holdings. Selling a retained position requires a separate Close position approval.",
         }
 
     def markets(self, identity):

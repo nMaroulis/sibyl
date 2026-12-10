@@ -346,6 +346,7 @@ export type Job = Source & {
   ownership_event_count?: number;
   archived_at?: string;
   unresolved_orders?: { id: string; reconciliation?: string }[];
+  pending?: { key: string } | null;
   risk_locked?: boolean;
   paper_loss_pause?: { timestamp: string; equity: number; threshold: number };
   fee_assets?: Record<string, number>;

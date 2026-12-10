@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { Badge, Modal } from '../ui';
 import { number, post, refresh } from '../../lib/api';
 import type { Job, StrategyOrderLimits, StrategyParams } from '../../lib/types';
@@ -8,6 +8,7 @@ import type { StrategyAccount, StrategyExecutionOptions } from './strategy-accou
 import type { ParameterHelp } from './strategy-signal-settings';
 import { StrategyField } from './strategy-field';
 import type { LimitPolicy } from '../../lib/portfolio-limits';
+import { monitorURL, runStatus } from '../../lib/strategy-monitor';
 
 type Risk = StrategyOrderLimits & {
   risk_per_entry_pct?: number | null;
@@ -16,6 +17,12 @@ type Risk = StrategyOrderLimits & {
   price_limit_bps: number;
   fee_reserve_bps: number;
   order_lifetime_seconds: number | null;
+};
+type RelatedRun = {
+  id: string;
+  status: string;
+  quantity: number;
+  outstanding_orders: number;
 };
 type Review = {
   id: string;
@@ -27,8 +34,37 @@ type Review = {
   execution: string;
   request: { parameters: StrategyParams; risk: Risk };
   shared_limits: LimitPolicy;
+  related_runs?: RelatedRun[];
   handoff?: { source_id: string; quantity: number; cost_basis: number; reference_value: number };
 };
+
+function SharedMarketWarning({ runs, symbol }: { runs: RelatedRun[]; symbol: string }) {
+  const base = symbol.split('/')[0];
+  return (
+    <aside className="strategy-shared-market" aria-label="Shared account and pair">
+      <TriangleAlert size={17} aria-hidden="true" />
+      <div>
+        <strong>Other strategies use this account and pair</strong>
+        <p>
+          You can still deploy. Each run tracks its own orders and holdings. They share the exchange
+          balance, so Sibyl checks the combined cash allocations.
+        </p>
+        <ul>
+          {runs.map((run) => (
+            <li key={run.id}>
+              <Link to={monitorURL(run.id)}>Run {run.id.slice(0, 8)}</Link>
+              {' · '}
+              {runStatus(run.status)}
+              {run.outstanding_orders > 0 &&
+                ` · ${run.outstanding_orders} outstanding ${run.outstanding_orders === 1 ? 'order' : 'orders'}`}
+              {run.quantity > 1e-12 && ` · ${number(run.quantity, 12)} ${base} owned`}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  );
+}
 
 /** Review and deploy the already selected account, algorithm and exact market. */
 export function ExchangeStrategySetup({
@@ -262,6 +298,12 @@ export function ExchangeStrategySetup({
               )}
               {review.execution}
             </p>
+            {!!review.related_runs?.length && (
+              <SharedMarketWarning
+                runs={review.related_runs}
+                symbol={review.request.parameters.symbol}
+              />
+            )}
             {review.handoff && (
               <p className="monitor-notice">
                 Handoff from {review.handoff.source_id.slice(0, 8)}:{' '}

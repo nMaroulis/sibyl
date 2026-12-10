@@ -424,12 +424,89 @@ def test_server_flags_and_wrong_expired_confirmation_are_enforced(execution):
     assert not native.calls
 
 
-def test_pair_conflicts_and_portfolio_cash_allocations_are_checked(execution):
-    strategies, _, native, connection = execution
-    start(execution)
-    with pytest.raises(ValueError, match="account/pair"):
+def test_same_pair_review_warns_and_starts_a_separately_funded_run(execution):
+    strategies, trading, native, connection = execution
+    first, _ = start(execution)
+    native.free["USDT"] = 1500
+    with pytest.raises(ValueError, match="other strategy allocations"):
         strategies.execution.preview(request(connection))
-    assert not native.calls
+    native.free["USDT"] = 2000
+    native.fetch_balance = lambda: {"free": native.free, "total": native.free}
+
+    second, review = start(execution)
+    assert review["related_runs"] == [
+        {
+            "id": first["id"],
+            "status": "running",
+            "strategy": "ema",
+            "quantity": 0.0,
+            "outstanding_orders": 0,
+        }
+    ]
+    assert second["id"] != first["id"] and not native.calls
+
+    native.clock += 60
+    strategies.tick()
+    first_intent = strategies.execution._intent(strategies.journal.job(first["id"]))
+    second_intent = strategies.execution._intent(strategies.journal.job(second["id"]))
+    assert first_intent["exchange_order_id"] != second_intent["exchange_order_id"]
+    assert first_intent["strategy_job_id"] == first["id"]
+    assert second_intent["strategy_job_id"] == second["id"]
+    native.settle(second_intent["exchange_order_id"])
+    reconcile(trading, second_intent["id"])
+    strategies.status(first["id"], "stopped")
+    strategies.tick()
+    assert strategies.journal.job(first["id"])["quantity"] == 0
+    assert strategies.journal.job(second["id"])["quantity"] > 0
+
+    native.free["USDT"] = 5000
+    next_review = strategies.execution.preview(request(connection))
+    first_summary = next(row for row in next_review["related_runs"] if row["id"] == first["id"])
+    assert first_summary["status"] == "stopped" and first_summary["outstanding_orders"] == 1
+
+
+def test_same_pair_peer_order_cannot_self_cross(execution, monkeypatch):
+    strategies, trading, native, _ = execution
+    monkeypatch.setattr(native, "fetch_balance", lambda: {"free": native.free, "total": native.free})
+    first, _ = start(execution)
+    second, _ = start(execution)
+    native.clock += 60
+    strategies.tick()
+    second_entry = strategies.execution._intent(strategies.journal.job(second["id"]))
+    native.settle(second_entry["exchange_order_id"])
+    reconcile(trading, second_entry["id"])
+
+    monkeypatch.setattr(runner, "signals", lambda frame, *args: pd.Series([-1] * len(frame)))
+    native.clock += 60
+    strategies.tick()
+    assert [call[0] for call in native.calls] == ["buy", "buy"]
+    assert strategies.journal.job(first["id"])["status"] == "running"
+    blocked = strategies.journal.job(second["id"])
+    assert blocked["status"] == "paused"
+    assert "would cross an outstanding order from another strategy" in blocked["error"]
+
+
+def test_shared_native_positions_require_aggregate_backing(execution, monkeypatch):
+    strategies, trading, native, _ = execution
+    observed = {"free": native.free, "total": {"BTC": 50}}
+    monkeypatch.setattr(native, "fetch_balance", lambda: observed)
+    runs = [start(execution)[0] for _ in range(2)]
+    native.clock += 60
+    strategies.tick()
+    for run in runs:
+        intent = strategies.execution._intent(strategies.journal.job(run["id"]))
+        native.settle(intent["exchange_order_id"], quantity=1)
+        reconcile(trading, intent["id"])
+    strategies.tick()
+    assert all(strategies.journal.job(run["id"])["quantity"] == 1 for run in runs)
+
+    observed["total"]["BTC"] = 1.5  # It covers either strategy but not both.
+    native.clock += 60
+    strategies.tick()
+    for run in runs:
+        job = strategies.journal.job(run["id"])
+        assert job["status"] == "paused" and "no longer back" in job["error"]
+    assert len(native.calls) == 2
 
 
 def test_support_inventory_and_invalid_api_payloads(client):

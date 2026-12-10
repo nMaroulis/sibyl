@@ -17,7 +17,7 @@ from sibyl.services.markets.service import Market
 from sibyl.services.trading.advanced.service import AdvancedOrders
 from sibyl.services.trading.advanced.validation import conditional_prices, replaceable
 from sibyl.services.trading.discovery import OrderDiscovery
-from sibyl.services.trading.lifecycle import OrderLifecycle
+from sibyl.services.trading.lifecycle import OrderLifecycle, crosses_strategy_order
 from sibyl.services.trading.reconciliation import OrderReconciliation
 from sibyl.services.trading.recovery import OrderRecovery
 from sibyl.storage import Store
@@ -437,6 +437,11 @@ class ExchangeTrading:
                 )
             if datetime.now(UTC) > datetime.fromisoformat(intent["expires_at"]):
                 raise ValueError("Order preview expired. Review a fresh quote before confirming.")
+            if intent.get("origin") == "strategy" and crosses_strategy_order(db, intent):
+                raise ExecutionGuard(
+                    "This order would cross an outstanding order from another strategy on this account and pair. "
+                    "Review the other order in Trade."
+                )
             if intent.get("origin") == "strategy" and not intent.get("strategy_close_review_id"):
                 require_submissions(db, intent.get("strategy_control_revision", 0))
                 row = db.execute(

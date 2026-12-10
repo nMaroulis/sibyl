@@ -231,6 +231,41 @@ test('strategy picker keeps keyboard selection, guides and settings in sync', as
   await expect(page.getByRole('spinbutton', { name: 'Fast EMA', exact: true })).toHaveCount(0);
 });
 
+test('monitor separates strategy lifecycle and exchange orders or holdings', async ({ page }) => {
+  const statuses = ['stopped', 'paused', 'running'];
+  await page.route('**/api/v1/strategies/jobs', (route) =>
+    route.fulfill({
+      json: statuses.map((status) => ({
+        id: 'monitor-' + status,
+        status,
+        mode: 'exchange',
+        account: 'Wallet ' + status,
+        environment: 'test',
+        parameters: { strategy: 'ema', symbol: 'BTC/USDT', timeframe: '1d' },
+        created_at: '2026-01-01T00:00:00Z',
+        equity: 1500,
+        quantity: status === 'stopped' ? 0.01 : 0,
+        unresolved_orders: status === 'stopped' ? [{ id: 'retained-order' }] : [],
+        execution_state: 'waiting_candle',
+      })),
+    }),
+  );
+  await page.goto('/strategies?view=monitor');
+  const table = page.getByRole('table').filter({ hasText: 'Exchange orders & holdings' });
+  const rows = table.locator('tbody tr');
+  await expect(rows.first()).toContainText('Wallet running');
+  await expect(rows.first()).toContainText('Waiting for the next candle close');
+  const previous = rows.filter({ hasText: 'Wallet stopped' });
+  await expect(previous).toContainText('No new strategy orders');
+  await expect(previous).toContainText('1 outstanding order');
+  await expect(previous).toContainText('0.01 BTC owned');
+  const status = page.getByRole('group', { name: 'Filter strategy status' });
+  await status.getByRole('button', { name: /Paused/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('New orders paused');
+  await expect(rows.first()).toContainText('Wallet paused');
+});
+
 test('strategy sizing uses the free quote balance of the selected account', async ({ page }) => {
   const accounts = ['A', 'B'].map((name) => ({
     id: 'sizing-' + name.toLowerCase(),
@@ -331,6 +366,34 @@ test('strategy sizing uses the free quote balance of the selected account', asyn
   await expect(balance).toContainText('1,800 USDT');
   await amount.fill('1500');
   await expect(review).toBeEnabled();
+
+  await page.route('**/api/v1/strategies/exchange/preview', (route) =>
+    route.fulfill({
+      json: {
+        id: 'shared-market-preview',
+        account: 'Wallet B',
+        exchange: 'binance-testnet',
+        environment: 'test',
+        confirmation: 'START TEST BTC/USDT',
+        expires_at: new Date(Date.now() + 120000).toISOString(),
+        execution: 'Test review',
+        request: route.request().postDataJSON(),
+        shared_limits: { enabled: false },
+        related_runs: [
+          { id: 'previous-strategy', status: 'stopped', quantity: 0.01, outstanding_orders: 1 },
+        ],
+      },
+    }),
+  );
+  await review.click();
+  const approval = page.getByRole('dialog', { name: 'Approve automated exchange execution' });
+  await expect(approval.getByText('Other strategies use this account and pair')).toBeVisible();
+  await expect(approval.getByRole('link', { name: /Run previous/ })).toHaveAttribute(
+    'href',
+    '/strategies?view=monitor&job=previous-strategy',
+  );
+  await approval.getByRole('textbox').fill('START TEST BTC/USDT');
+  await expect(approval.getByRole('button', { name: 'Approve & start strategy' })).toBeEnabled();
 });
 
 test('backtest custom dates use completed UTC candles and save the exact window', async ({

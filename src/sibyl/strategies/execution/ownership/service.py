@@ -462,16 +462,31 @@ class PositionOwnership:
         self._save(db, incoming)
 
     def needs_backing(self, job, db=None):
-        """Avoid extra private reads for accounts/base assets without attribution receipts."""
+        """Check backing for attributed and concurrently owned units of the same asset."""
         if db is None:
             with self.store.db() as connection:
                 return self.needs_backing(job, connection)
+        base = job["parameters"]["symbol"].split("/")[0]
+        owned_asset = (
+            "json_extract(j.payload,'$.connection_id')=? "
+            "AND substr(json_extract(j.payload,'$.parameters.symbol'),1,instr(json_extract(j.payload,'$.parameters.symbol'),'/')-1)=?"
+        )
+        if db.execute(
+            "SELECT 1 FROM strategy_ownership_events e JOIN strategy_jobs j ON j.id=e.job_id WHERE "
+            + owned_asset
+            + " LIMIT 1",
+            (job["connection_id"], base),
+        ).fetchone():
+            return True
         return (
-            db.execute(
-                "SELECT 1 FROM strategy_ownership_events e JOIN strategy_jobs j ON j.id=e.job_id "
-                "WHERE json_extract(j.payload,'$.connection_id')=? "
-                "AND substr(json_extract(j.payload,'$.parameters.symbol'),1,instr(json_extract(j.payload,'$.parameters.symbol'),'/')-1)=? LIMIT 1",
-                (job["connection_id"], job["parameters"]["symbol"].split("/")[0]),
+            job["quantity"] > 1e-12
+            and db.execute(
+                "SELECT 1 FROM strategy_jobs j WHERE "
+                + owned_asset
+                + " AND j.id<>? AND (json_extract(j.payload,'$.quantity')>1e-12 "
+                "OR json_extract(j.payload,'$.status') NOT IN ('stopped', 'completed') "
+                "OR json_type(j.payload,'$.pending')='object') LIMIT 1",
+                (job["connection_id"], base, job["id"]),
             ).fetchone()
             is not None
         )
