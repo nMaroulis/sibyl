@@ -30,7 +30,7 @@ import { SectionPanel, SectionTabs } from './section-tabs';
 import { Badge, Empty, ErrorState, Loading, Modal, PageTitle, Panel, PanelTitle } from './ui';
 import { post, shortDate } from '../lib/api';
 import { useResource } from '../lib/hooks';
-import type { Agent, AgentContext, Article, NewsFeed } from '../lib/types';
+import type { Agent, AgentContext, Article, AssetFeedConnection, NewsFeed } from '../lib/types';
 
 const tabs = [
   { id: 'headlines', label: 'Headlines', icon: Newspaper },
@@ -93,6 +93,7 @@ export function NewsWorkspace() {
     limit: '18',
   });
   const news = useResource<NewsFeed>(`/news?${request}`, 60000);
+  const assetFeed = useResource<AssetFeedConnection>('/settings/news/assetfeed');
   const agents = useResource<Agent[]>('/agents', 60000);
   const reporter = agents.error ? undefined : agents.data?.find((agent) => agent.id === 'reporter');
   const provider = reporter?.provider;
@@ -173,7 +174,21 @@ export function NewsWorkspace() {
               {data.mode === 'demo' ? 'Demo stories' : `${data.sources.length} sources`}
             </Badge>
           )}
-          <p>Using your saved news sources.</p>
+          <p>
+            {!assetFeed.error && assetFeed.data?.enabled === false ? (
+              <>
+                Add social mention counts and sentiment to Reporter.{' '}
+                <Link
+                  className="text-link news-assetfeed-link"
+                  to="/settings?tab=news#crowd-attention"
+                >
+                  Set up AssetFeed <ArrowUpRight size={12} aria-hidden="true" />
+                </Link>
+              </>
+            ) : (
+              'Using your saved news sources.'
+            )}
+          </p>
           <Link className="text-link" to="/settings?tab=news">
             <Settings2 size={14} aria-hidden="true" />
             News settings <ArrowUpRight size={13} aria-hidden="true" />

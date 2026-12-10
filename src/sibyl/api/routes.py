@@ -51,7 +51,11 @@ from sibyl.services.trading.discovery import OrderDiscoveryRequest
 from sibyl.services.trading.examples import order_examples
 from sibyl.services.trading.reporting import trading_report
 from sibyl.services.transfers.reconciliation import TransferConfirm, TransferPair
-from sibyl.services.workspace.data_settings import MarketSettingsRequest, NewsSettingsRequest
+from sibyl.services.workspace.data_settings import (
+    AssetFeedSettingsRequest,
+    MarketSettingsRequest,
+    NewsSettingsRequest,
+)
 from sibyl.services.workspace.llm_settings import ModelSettingsRequest
 from sibyl.services.workspace.roadmap import implementation_status
 from sibyl.strategies import CATALOG
@@ -163,6 +167,36 @@ def save_news_settings(body: NewsSettingsRequest, s: S, response: Response):
     """Save publisher choices, a collector method and an encrypted optional NewsAPI key."""
     response.headers["Cache-Control"] = "no-store"
     return s.data_settings.save_news(body)
+
+
+@router.get("/settings/news/assetfeed", tags=["Settings"])
+def assetfeed_settings(s: S, response: Response):
+    """Report safe AssetFeed configuration without calling the provider."""
+    response.headers["Cache-Control"] = "no-store"
+    return s.data_settings.public_assetfeed()
+
+
+@router.post("/settings/news/assetfeed", tags=["Settings"])
+def save_assetfeed_settings(body: AssetFeedSettingsRequest, s: S, response: Response):
+    """Set the crowd-attention preference and optionally encrypt a new key."""
+    response.headers["Cache-Control"] = "no-store"
+    return s.data_settings.save_assetfeed(body)
+
+
+@router.delete("/settings/news/assetfeed/key", tags=["Settings"])
+def remove_assetfeed_key(s: S, response: Response):
+    """Clear the encrypted key and disable the connection."""
+    response.headers["Cache-Control"] = "no-store"
+    return s.data_settings.remove_assetfeed_key()
+
+
+@router.post("/settings/news/assetfeed/check", tags=["Settings"])
+def check_assetfeed(s: S, response: Response):
+    """Test access explicitly, keeping Demo News offline."""
+    response.headers["Cache-Control"] = "no-store"
+    if s.research.news_service.default_mode == "demo":
+        return {"ok": False, "message": "Switch News to public sources before checking the connection."}
+    return s.research.attention.check()
 
 
 @router.get("/settings/market", tags=["Settings"])

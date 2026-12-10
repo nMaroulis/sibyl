@@ -57,6 +57,19 @@ class MarketSettingsRequest(Request):
         return NewsSettingsRequest.valid_key(value)
 
 
+class AssetFeedSettingsRequest(Request):
+    """Set the optional crowd-attention source and replace its write-only key."""
+
+    enabled: bool
+    api_key: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
+
+    @field_validator("api_key")
+    @classmethod
+    def valid_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """Use the same header-safe credential format as other data sources."""
+        return NewsSettingsRequest.valid_key(value)
+
+
 class DataSettings:
     """Own encrypted profiles; changing feeds never changes account or execution mode."""
 
@@ -140,6 +153,47 @@ class DataSettings:
             }
             self.store.save_data_profile("news", payload)
             return self.public_news()
+
+    def _assetfeed_profile(self) -> dict:
+        """Resolve the encrypted profile and keep the existing environment-key default."""
+        env_key = self.settings.assetfeed_api_key.get_secret_value().strip()
+        return {
+            "enabled": bool(env_key),
+            "api_key": "",
+            **self.store.data_profile("assetfeed"),
+            "env_key": env_key,
+        }
+
+    def assetfeed_key(self) -> str:
+        """Resolve the active credential for the provider client only."""
+        with self._lock:
+            config = self._assetfeed_profile()
+            return (config["api_key"] or config["env_key"]) if config["enabled"] else ""
+
+    def public_assetfeed(self) -> dict:
+        """Describe the connection preference and credential source without exposing keys."""
+        with self._lock:
+            config = self._assetfeed_profile()
+            return {
+                "enabled": config["enabled"],
+                "key_source": "vault" if config["api_key"] else "environment" if config["env_key"] else None,
+            }
+
+    def save_assetfeed(self, request: AssetFeedSettingsRequest) -> dict:
+        """Save and apply the preference without making any provider request."""
+        with self._lock:
+            previous = self._assetfeed_profile()
+            key = request.api_key.get_secret_value() if request.api_key is not None else previous["api_key"]
+            if request.enabled and not (key or previous["env_key"]):
+                raise ValueError("Save an AssetFeed API key before enabling crowd attention.")
+            self.store.save_data_profile("assetfeed", {"enabled": request.enabled, "api_key": key})
+            return self.public_assetfeed()
+
+    def remove_assetfeed_key(self) -> dict:
+        """Remove the saved key and turn off access, including automatic environment fallback."""
+        with self._lock:
+            self.store.save_data_profile("assetfeed", {"enabled": False, "api_key": ""})
+            return self.public_assetfeed()
 
     def market(self) -> dict:
         """Resolve private feed configuration; only adapters may read key values."""

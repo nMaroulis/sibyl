@@ -16,6 +16,12 @@ Without a configured AI model, a small notice links to **Settings → AI models*
 
 Choose default providers and optional API credentials in **Settings → News**. CryptoSlate supports RSS or a public website collector. NewsAPI adds optional crypto keyword search with your encrypted provider key. A source note at the bottom of News names the enabled collectors and links to the original publishers.
 
+The AssetFeed API tracks how often a coin is mentioned in public discussions and scores the tone of those posts. Under **Crowd attention**, add an AssetFeed key, enable the connection, and select **Check connection**. You can then ask Reporter about mention spikes or changes in sentiment. The two series have separate dates and coverage.
+
+When AssetFeed is off, the News page links to its setup. Reporter can still use your selected news sources, article tone and Fear & Greed. Questions about social mention counts need an enabled connection. Demo News pauses AssetFeed access.
+
+You can also set `SIBYL_ASSETFEED_API_KEY` in Sibyl’s backend `.env` and restart Sibyl. A key saved through Settings takes precedence. Check the **Enable crowd attention for Reporter** switch if you previously turned the connection off.
+
 **Sources** shows each publisher's retained story count, last attempt, last successful check, and Fresh/Stale/Unavailable status. Failed publishers keep previous excerpts visibly marked; live news never substitutes demo stories. Refresh normally checks due feeds every 10 minutes, with a one-minute manual refresh cooldown. The browser polls while News is open. To collect continuously while the API runs, set `SIBYL_NEWS_MODE=live`; this does not enable live trading. Retention defaults to 30 days and a 5,000-story cap. Model-based finance sentiment, entity-targeted analysis and licensed full-article summaries are **Coming soon**.
 
 See [News ingestion and sentiment](../developers/news.md) for configuration, API filters, storage, source safety, analysis assumptions and extension points.

@@ -581,6 +581,10 @@ export type NewsSettings = {
     methods?: string[];
   }[];
 };
+export type AssetFeedConnection = {
+  enabled: boolean;
+  key_source: 'vault' | 'environment' | null;
+};
 export type MarketSource = {
   id: string;
   name: string;

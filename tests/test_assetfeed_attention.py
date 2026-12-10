@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from protolink import request_context
 
 from sibyl.api.app import create_app
 from sibyl.config import Settings
@@ -28,8 +29,8 @@ class Feed:
     """A mock AssetFeed: records requests and answers per kind."""
 
     def __init__(self, mentions=None, index=None, status=200, index_status=None):
-        self.mentions = mentions if mentions is not None else rows([10, 12, 8, 10, 30])
-        self.index = index if index is not None else rows([50, 55, None, 62, 70])
+        self.mentions = mentions if mentions is not None else rows([10, 12, 8, 10, 30], start=3)
+        self.index = index if index is not None else rows([50, 55, None, 62, 70], start=3)
         self.status, self.index_status = status, index_status
         self.requests: list[httpx.Request] = []
 
@@ -59,7 +60,11 @@ def reader(feed, key=KEY, now=NOW):
         ("SOLUSDT", "SOL"),
         ("DOGEFDUSD", "DOGE"),
         ("BTC", "BTC"),
+        ("WBTC", "WBTC"),
+        ("WBETH", "WBETH"),
         ("USDT", "USDT"),
+        ("FDUSD", "FDUSD"),
+        ("bad ticker", None),
         ("/USDT", None),
         ("  ", None),
     ],
@@ -98,7 +103,7 @@ def test_without_a_key_nothing_is_requested():
     result = reader(feed, key="  ").read("BTC/USDT")
 
     assert result["status"] == "not_configured"
-    assert "SIBYL_ASSETFEED_API_KEY" in result["note"]
+    assert result["settings_url"] == "/settings?tab=news"
     assert feed.requests == []
 
 
@@ -119,7 +124,7 @@ def test_a_fresh_read_sends_the_key_as_a_header_and_never_returns_it():
     assert result["mentions"]["latest"] == 30 and result["mentions"]["baseline"] == 10
     assert result["mentions"]["spike"] is True
     assert result["mood"]["latest"] == 70 and result["mood"]["label"] == "bullish"
-    assert result["mood"]["latest_date"] == "2026-12-05"
+    assert result["mood"]["latest_date"] == "2026-12-07"
     assert "not price direction" in result["note"]
 
 
@@ -165,7 +170,7 @@ def test_a_failed_refresh_keeps_the_last_good_data_marked_stale():
         (401, "did not accept"),
         (429, "limit"),
         (402, "limit"),
-        (422, "no mention data for BTC"),
+        (422, "rejected this data request"),
         (500, "could not provide"),
     ],
 )
@@ -174,11 +179,11 @@ def test_a_first_failure_is_unavailable_with_a_plain_reason(status, message):
 
     assert result["status"] == "unavailable"
     assert message in result["error"]
-    assert "mentions" not in result
+    assert result["mentions"]["latest"] is None
 
 
 def test_a_coin_without_an_index_keeps_its_mentions():
-    result = reader(Feed(index_status=422)).read("BTC", 30)
+    result = reader(Feed(index=[])).read("BTC", 30)
 
     assert result["status"] == "fresh"
     assert result["mentions"]["latest"] == 30
@@ -192,6 +197,11 @@ def test_a_coin_without_an_index_keeps_its_mentions():
         [{"date": "2026-12-01", "value": -3}],
         [{"date": "2026-12-01", "value": "7"}],
         [{"date": "yesterday", "value": 7}],
+        [{"date": "2026-11-31", "value": 7}],
+        [{"date": "2026-12-09", "value": 7}],
+        [{"date": "2026-11-08", "value": 7}],
+        [{"date": "2026-12-01"}],
+        [{"date": "2026-12-01", "value": 2.5}],
         [{"date": "2026-12-01", "value": 1}, {"date": "2026-12-01", "value": 2}],
         [{"date": "2026-12-01", "value": float("nan")}],
         rows(range(91)),
@@ -199,16 +209,44 @@ def test_a_coin_without_an_index_keeps_its_mentions():
     ],
 )
 def test_an_invalid_answer_is_rejected_instead_of_guessed(series):
-    result = reader(Feed(mentions=series)).read("BTC", 30)
+    result = reader(Feed(mentions=series, index=[])).read("BTC", 30)
 
     assert result["status"] == "unavailable"
-    assert "mentions" not in result
+    assert result["mentions"]["latest"] is None
 
 
 def test_an_index_above_100_is_rejected():
     result = reader(Feed(index=rows([50, 120]))).read("BTC", 30)
 
     assert result["mood"]["latest"] is None
+    assert result["mood"]["label"] == "unavailable"
+    assert result["status"] == "partial"
+
+
+def test_reply_with_old_observations_is_stale_even_after_a_successful_refresh():
+    result = reader(Feed(mentions=rows([8, 10]), index=[])).read("BTC", 30)
+
+    assert result["mentions"]["latest_date"] == "2026-12-02"
+    assert result["mentions"]["status"] == result["status"] == "stale"
+
+
+def test_index_failure_keeps_last_observation_separate_from_updated_mentions():
+    feed = Feed()
+    service = reader(feed)
+    service.read("BTC", 30)
+    feed.index_status = 429
+    feed.mentions = rows([12], start=8)
+    service._now = lambda: NOW + timedelta(minutes=20)
+
+    result = service.read("BTC", 30)
+
+    assert result["mentions"]["latest"] == 12
+    assert result["mentions"]["status"] == "fresh"
+    assert result["mood"]["status"] == "stale"
+    assert result["mood"]["latest"] == 70
+    assert "limit" in result["mood"]["error"]
+    assert service.read("BTC", 30)["mood"] == result["mood"]
+    assert len(feed.requests) == 4
 
 
 def test_a_redirect_is_not_followed():
@@ -226,15 +264,71 @@ def test_bad_arguments_are_rejected(asset, days):
         reader(Feed()).read(asset, days)
 
 
-def test_the_reporter_gets_the_tool_only_when_a_key_is_configured(tmp_path):
-    with TestClient(create_app(Settings(data_dir=tmp_path / "off", _env_file=None))) as off:
-        assert "crowd_attention" not in off.app.state.services.agents.agents["reporter"].tools
+def test_settings_apply_to_the_running_reporter_without_exposing_the_key(manual_client, monkeypatch):
+    client = manual_client
+    services = client.app.state.services
+    feed = Feed()
+    monkeypatch.setattr(services.research.attention, "transport", feed.transport())
+    monkeypatch.setattr(services.research.attention, "_now", lambda: NOW)
+    path = "/api/v1/settings/news/assetfeed"
+    tool = services.agents.agents["reporter"].tools["crowd_attention"]
+    assert "AssetFeed" in tool.description and "trading signal" in tool.description
+    with pytest.raises(ValueError):
+        tool.validate_args({"days": 14})
 
-    configured = Settings(data_dir=tmp_path / "on", assetfeed_api_key=KEY, _env_file=None)
-    with TestClient(create_app(configured)) as on:
-        tool = on.app.state.services.agents.agents["reporter"].tools["crowd_attention"]
-        assert "AssetFeed" in tool.description and "trading signal" in tool.description
-        assert KEY not in tool.description
-        tool.validate_args({"days": 30})
-        with pytest.raises(ValueError):
-            tool.validate_args({"days": 14})
+    live = {"mode": "live", "sources": ["coindesk"]}
+    assert client.post("/api/v1/settings/news", json=live).status_code == 200
+    assert tool.func()["status"] == "not_configured"
+    assert client.post(path, json={"enabled": True}).status_code == 400
+
+    saved = client.post(path, json={"enabled": True, "api_key": KEY})
+    assert saved.json() == {"enabled": True, "key_source": "vault"}
+    assert saved.headers["cache-control"] == "no-store"
+    assert KEY not in client.get(path).text
+    invalid_key = f"{KEY}\nextra"
+    invalid = client.post(path, json={"enabled": True, "api_key": invalid_key})
+    assert invalid.status_code == 422 and KEY not in invalid.text
+    with services.store.db() as db:
+        record = db.execute("SELECT value FROM workspace_settings WHERE key='data:assetfeed'").fetchone()
+    assert KEY.encode() not in record[0]
+    assert feed.requests == []
+
+    assert client.post(f"{path}/check").json()["ok"]
+    assert len(feed.requests) == 1
+    assert feed.requests[0].url.params["kind"] == "mentions"
+    with request_context({"page": {"news_asset": "ETH", "symbol": "BTC/USDT", "news_mode": "live"}}):
+        assert tool.func()["asset"] == "ETH"
+        assert tool.func(asset="WBTC")["asset"] == "WBTC"
+        assert feed.requests[1].url.params["identifier"] == "ETH"
+
+    client.post(path, json={"enabled": True, "api_key": "replacement-key"})
+    with request_context({"page": {"news_asset": "ETH"}}):
+        assert tool.func()["status"] == "fresh"
+    assert feed.requests[-1].headers["authorization"] == "Bearer replacement-key"
+
+    removed = client.delete(f"{path}/key")
+    assert removed.json() == {"enabled": False, "key_source": None}
+    assert tool.func()["status"] == "not_configured"
+    assert len(feed.requests) == 7
+
+
+def test_demo_is_offline_with_an_environment_key_and_removal_disables_fallback(tmp_path, monkeypatch):
+    configured = Settings(data_dir=tmp_path, assetfeed_api_key=KEY, _env_file=None)
+    with TestClient(create_app(configured)) as client:
+        services = client.app.state.services
+        feed = Feed()
+        monkeypatch.setattr(services.research.attention, "transport", feed.transport())
+        path = "/api/v1/settings/news/assetfeed"
+        tool = services.agents.agents["reporter"].tools["crowd_attention"]
+
+        assert client.get(path).json() == {"enabled": True, "key_source": "environment"}
+        assert not client.post(f"{path}/check").json()["ok"]
+        assert tool.func()["status"] == "unavailable"
+
+        client.post("/api/v1/settings/news", json={"mode": "live", "sources": ["coindesk"]})
+        with request_context({"page": {"news_mode": "demo"}}):
+            assert tool.func()["status"] == "unavailable"
+        client.post(path, json={"enabled": True, "api_key": "saved-key"})
+        assert client.delete(f"{path}/key").json() == {"enabled": False, "key_source": "environment"}
+        assert tool.func()["status"] == "not_configured"
+        assert feed.requests == []

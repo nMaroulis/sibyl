@@ -1,10 +1,13 @@
-"""Optional AssetFeed crowd attention: mentions per day and a sentiment index, read-only and attributed."""
+"""Read attributed AssetFeed mentions and sentiment with independent freshness for each series."""
 
 import json
+import math
 import re
-import threading
-from datetime import UTC, datetime
-from typing import Literal
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from threading import Lock
 
 import httpx
 
@@ -13,181 +16,240 @@ from sibyl.news.providers import read_public
 API_URL = "https://api.assetfeed.com/api/v2/get_chart_data"
 SOURCE_URL = "https://assetfeed.com"
 WINDOWS = (7, 30, 90)
-CACHE_SECONDS = 15 * 60  # AssetFeed refreshes its counts every 15 minutes
+CACHE_TTL = timedelta(minutes=15)
+FAILURE_TTL = timedelta(minutes=1)
+MAX_OBSERVATION_AGE = timedelta(days=2)
+MAX_CACHE_ENTRIES = 128
+MAX_MENTION_COUNT = 2**53 - 1
 SPIKE_RATIO = 2.0
 MIN_BASELINE_FOR_SPIKE = 5
-QUOTES = sorted(
-    {"USDT", "USDC", "USD", "BUSD", "FDUSD", "TUSD", "DAI", "EUR", "GBP", "JPY", "BTC", "ETH", "BNB"},
-    key=len,
-    reverse=True,
-)
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-Status = Literal["fresh", "stale", "unavailable", "not_configured"]
+COMPACT_QUOTES = ("FDUSD", "USDT", "USDC", "BUSD", "TUSD", "DAI", "USD", "EUR", "GBP", "JPY")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+TICKER = re.compile(r"[A-Z0-9][A-Z0-9._-]{0,19}")
 
 
 def coin_from_symbol(symbol: str) -> str | None:
-    """Read ``BTC/USDT``, ``BTC/USDT:USDT`` or ``BTCUSDT`` as the coin ``BTC``; a bare coin stays itself."""
-    text = (symbol or "").strip().upper()
-    if not text:
-        return None
+    """Read a ticker or market pair; use a slash for pairs quoted in BTC, ETH or BNB."""
+    text = symbol.strip().upper()
     if "/" in text:
-        return text.split("/")[0].strip() or None
-    for quote in QUOTES:
-        if len(text) > len(quote) and text.endswith(quote):
-            return text[: -len(quote)]
-    return text
+        text = text.split("/", 1)[0].strip()
+    elif text not in COMPACT_QUOTES:
+        for quote in COMPACT_QUOTES:
+            if len(text) > len(quote) and text.endswith(quote):
+                text = text[: -len(quote)]
+                break
+    return text if TICKER.fullmatch(text) else None
 
 
 def mood_label(value: float | None) -> str:
-    """The index runs from 0 (very bearish) to 100 (very bullish); 40 to 60 is neutral."""
+    """Classify an index on AssetFeed's 0–100 scale; a blank value has no mood."""
     if value is None:
         return "not enough posts"
     return "bullish" if value > 60 else "bearish" if value < 40 else "neutral"
 
 
-def _series(payload: object, kind: str) -> list[dict]:
-    """Validate one ``get_chart_data`` answer; a malformed answer is an error, never a guess."""
+def _series(payload: object, kind: str, days: int, today: date) -> list[dict]:
+    """Validate the provider response for exactly the requested daily window."""
     data = payload.get("data") if isinstance(payload, dict) else None
     rows = data.get("series") if isinstance(data, dict) else None
     if (
         not isinstance(payload, dict)
         or payload.get("success") is not True
         or not isinstance(rows, list)
-        or len(rows) > max(WINDOWS)
+        or len(rows) > days
     ):
         raise ValueError("AssetFeed answered in an unexpected shape.")
-    series = []
+
+    start = today - timedelta(days=days - 1)
+    series = {}
     for row in rows:
-        value = row.get("value") if isinstance(row, dict) else None
-        date = row.get("date") if isinstance(row, dict) else None
-        if not isinstance(date, str) or not DATE.match(date) or isinstance(value, bool):
+        if not isinstance(row, dict) or "value" not in row:
             raise ValueError("AssetFeed returned an invalid observation.")
-        if value is not None and (not isinstance(value, int | float) or value != value or value < 0):
+        day_text = row.get("date")
+        if not isinstance(day_text, str) or not DATE.fullmatch(day_text):
+            raise ValueError("AssetFeed returned an invalid observation date.")
+        day = date.fromisoformat(day_text)
+        value = row["value"]
+        if day in series or not start <= day <= today:
+            raise ValueError("AssetFeed returned a repeated or out-of-window observation.")
+        if value is not None and (
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or value < 0
+            or (value > 100 if kind == "index" else value > MAX_MENTION_COUNT or value % 1 != 0)
+        ):
             raise ValueError("AssetFeed returned an invalid observation.")
-        if kind == "index" and value is not None and value > 100:
-            raise ValueError("AssetFeed returned an invalid observation.")
-        series.append({"date": date, "value": value})
-    if len({row["date"] for row in series}) != len(series):
-        raise ValueError("AssetFeed repeated a date.")
-    return sorted(series, key=lambda row: row["date"])
+        series[day] = value
+    return [{"date": day.isoformat(), "value": series[day]} for day in sorted(series)]
 
 
 def summarize_mentions(series: list[dict]) -> dict:
-    """Latest day against the average of the days before it; a spike needs a real baseline."""
+    """Compare the latest observed day with the average of earlier observed days."""
     values = [row["value"] for row in series if row["value"] is not None]
     if not values:
         return {"latest": None, "baseline": None, "ratio": None, "spike": False}
     latest, earlier = values[-1], values[:-1]
     if not earlier:
         return {"latest": latest, "baseline": None, "ratio": None, "spike": False}
-    baseline = sum(earlier) / len(earlier)
+    baseline = sum(value / len(earlier) for value in earlier)
     ratio = latest / baseline if baseline > 0 else None
-    spike = ratio is not None and baseline >= MIN_BASELINE_FOR_SPIKE and ratio >= SPIKE_RATIO
     return {
         "latest": latest,
         "baseline": round(baseline, 2),
         "ratio": None if ratio is None else round(ratio, 2),
-        "spike": spike,
+        "spike": ratio is not None and baseline >= MIN_BASELINE_FOR_SPIKE and ratio >= SPIKE_RATIO,
     }
 
 
+@dataclass(frozen=True)
+class SeriesRead:
+    """One series' last successful observations and latest attempt."""
+
+    checked_at: datetime
+    fetched_at: datetime | None = None
+    rows: tuple[dict, ...] = ()
+    error: str | None = None
+
+    def evidence(self, now: datetime, days: int) -> dict:
+        """Describe coverage still inside the current window, including its latest date."""
+        start = (now.date() - timedelta(days=days - 1)).isoformat()
+        rows = [dict(row) for row in self.rows if start <= row["date"] <= now.date().isoformat()]
+        latest = next((row for row in reversed(rows) if row["value"] is not None), None)
+        status = "unavailable"
+        if latest is not None:
+            stale = (
+                self.error is not None
+                or now - self.checked_at >= CACHE_TTL
+                or now.date() - date.fromisoformat(latest["date"]) > MAX_OBSERVATION_AGE
+            )
+            status = "stale" if stale else "fresh"
+        return {
+            "status": status,
+            "series": rows,
+            "latest": latest["value"] if latest else None,
+            "latest_date": latest["date"] if latest else None,
+            "fetched_at": self.fetched_at.isoformat() if self.fetched_at else None,
+            "error": self.error,
+        }
+
+
 class AssetFeedAttention:
-    """Read mentions and the sentiment index of one coin with the user's own AssetFeed key.
+    """Read public social metrics using a server-only credential resolved for each read."""
 
-    The key is server-only and never appears in a result. Reads are cached for 15 minutes and a
-    failed refresh keeps the last good data marked stale; missing data is reported, never invented.
-    """
-
-    def __init__(self, api_key: str = "", transport: httpx.BaseTransport | None = None):
-        self._key = api_key.strip()
+    def __init__(self, api_key: str | Callable[[], str] = "", transport: httpx.BaseTransport | None = None):
+        self._api_key = api_key
         self.transport = transport
-        self._lock = threading.Lock()
-        self._cache: dict[tuple[str, int], dict] = {}
+        self._lock = Lock()
+        self._cache: dict[tuple[bytes, str, int, str], SeriesRead] = {}
 
-    @property
-    def configured(self) -> bool:
-        return bool(self._key)
+    def _key(self) -> str:
+        return (self._api_key() if callable(self._api_key) else self._api_key).strip()
 
     @staticmethod
     def _now() -> datetime:
         return datetime.now(UTC)
 
-    def _fetch(self, coin: str, kind: str, days: int) -> list[dict]:
+    def _fetch(self, key: str, coin: str, kind: str, days: int, today: date) -> list[dict]:
         body = read_public(
             API_URL,
             params={"class": "crypto", "identifier": coin, "kind": kind, "days": days},
-            headers={"Authorization": f"Bearer {self._key}", "Accept": "application/json"},
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
             transport=self.transport,
         )
-        return _series(json.loads(body), kind)
+        return _series(json.loads(body), kind, days, today)
 
     @staticmethod
-    def _failure(exc: Exception, coin: str) -> str:
+    def _failure(exc: Exception) -> str:
         if isinstance(exc, httpx.HTTPStatusError):
             status = exc.response.status_code
-            if status == 401:
-                return "AssetFeed did not accept the API key."
-            if status in {402, 429}:
+            if status in (401, 403):
+                return "AssetFeed did not accept this API key or plan."
+            if status in (402, 429):
                 return "The AssetFeed usage limit is reached."
-            if status in {404, 422}:
-                return f"AssetFeed has no mention data for {coin}."
+            if status in (404, 422):
+                return "AssetFeed rejected this data request."
         return "AssetFeed could not provide a valid update."
 
+    def check(self) -> dict:
+        """Test the saved connection with one real request for Bitcoin mention counts."""
+        key = self._key()
+        if not key:
+            return {"ok": False, "message": "Save a key and enable crowd attention before checking."}
+        try:
+            self._fetch(key, "BTC", "mentions", 30, self._now().date())
+        except (httpx.HTTPError, ValueError, OverflowError, OSError) as exc:
+            return {"ok": False, "message": self._failure(exc)}
+        return {"ok": True, "message": "AssetFeed accepted the request for Bitcoin mentions."}
+
+    def _read_series(
+        self, key: str, coin: str, days: int, kind: str, now: datetime, refresh: bool
+    ) -> SeriesRead:
+        identity = (sha256(key.encode()).digest(), coin, days, kind)
+        with self._lock:
+            cached = self._cache.get(identity)
+        if not refresh or (cached and now - cached.checked_at < (FAILURE_TTL if cached.error else CACHE_TTL)):
+            return cached or SeriesRead(now)
+
+        try:
+            rows = self._fetch(key, coin, kind, days, now.date())
+            result = SeriesRead(now, now, tuple(rows))
+        except (httpx.HTTPError, ValueError, OverflowError, OSError) as exc:
+            result = SeriesRead(
+                now, cached.fetched_at if cached else None, cached.rows if cached else (), self._failure(exc)
+            )
+        with self._lock:
+            current = self._cache.get(identity)
+            if current and current.checked_at > now:
+                return current
+            self._cache.pop(identity, None)
+            if len(self._cache) >= MAX_CACHE_ENTRIES:
+                self._cache.pop(next(iter(self._cache)))
+            self._cache[identity] = result
+        return result
+
     def read(self, asset: str, days: int = 30, *, refresh: bool = True) -> dict:
-        """Read mentions per day and the sentiment index, with attribution and a fresh/stale status."""
+        """Read and label mentions and mood for one coin over 7, 30 or 90 days."""
         coin = coin_from_symbol(asset)
         base = {"source": "AssetFeed", "url": SOURCE_URL, "asset": coin, "days": days}
-        if not self.configured:
+        key = self._key()
+        if not key:
             return {
                 **base,
                 "status": "not_configured",
-                "note": "Set SIBYL_ASSETFEED_API_KEY to your AssetFeed key to enable this source.",
+                "note": "Enable AssetFeed in Settings → News → Crowd attention.",
+                "settings_url": "/settings?tab=news",
             }
         if coin is None or days not in WINDOWS:
             raise ValueError("Choose a coin such as BTC and 7, 30 or 90 days.")
 
         now = self._now()
-        key = (coin, days)
-        with self._lock:
-            cached = self._cache.get(key)
-        age = (now - datetime.fromisoformat(cached["fetched_at"])).total_seconds() if cached else None
-
-        if refresh and (cached is None or age >= CACHE_SECONDS):
-            try:
-                mentions = self._fetch(coin, "mentions", days)
-                try:
-                    index = self._fetch(coin, "index", days)
-                except (httpx.HTTPError, ValueError):
-                    index = []  # a coin may have mentions but no index; never fail the whole read for it
-                cached = {"fetched_at": now.isoformat(), "mentions": mentions, "index": index, "error": None}
-            except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
-                cached = {**(cached or {}), "error": self._failure(exc, coin)}
-            if "mentions" in cached:
-                with self._lock:
-                    self._cache[key] = cached
-
-        if not cached or "mentions" not in cached:
-            return {**base, "status": "unavailable", "error": cached["error"] if cached else None}
-
-        index_points = [row for row in cached["index"] if row["value"] is not None]
-        latest_index = index_points[-1] if index_points else None
-        stale = cached["error"] is not None or (age is not None and age >= CACHE_SECONDS and not refresh)
+        mentions = self._read_series(key, coin, days, "mentions", now, refresh).evidence(now, days)
+        mood = self._read_series(key, coin, days, "index", now, refresh).evidence(now, days)
+        statuses = {mentions["status"], mood["status"]}
+        if "stale" in statuses:
+            status = "stale"
+        elif "fresh" in statuses:
+            status = "partial" if mentions["error"] or mood["error"] else "fresh"
+        else:
+            status = "unavailable"
         return {
             **base,
-            "status": "stale" if stale else "fresh",
-            "fetched_at": cached["fetched_at"],
-            "error": cached["error"],
+            "status": status,
+            "fetched_at": mentions["fetched_at"] or mood["fetched_at"],
+            "error": mentions["error"] or mood["error"],
             "mentions": {
                 "unit": "mentions per day",
-                "series": cached["mentions"],
-                **summarize_mentions(cached["mentions"]),
+                **mentions,
+                **summarize_mentions(mentions["series"]),
             },
             "mood": {
                 "unit": "index points (0 very bearish, 100 very bullish)",
-                "series": cached["index"],
-                "latest": None if latest_index is None else latest_index["value"],
-                "latest_date": None if latest_index is None else latest_index["date"],
-                "label": mood_label(None if latest_index is None else latest_index["value"]),
+                **mood,
+                "label": (
+                    mood_label(mood["latest"])
+                    if mood["latest"] is not None or (mood["fetched_at"] and not mood["error"])
+                    else "unavailable"
+                ),
             },
             "note": (
                 "Daily counts and a text-based sentiment index of posts about the coin. They describe attention and "
