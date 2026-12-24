@@ -98,6 +98,27 @@ def test_spike_needs_twice_the_usual_and_a_real_baseline():
     assert summarize_mentions([])["spike"] is False
 
 
+def test_a_delayed_seven_day_answer_keeps_all_seven_days_by_default():
+    # NOW is 12-08 and the answer covers 11-30 to 12-06: it ends the day before yesterday.
+    dates = ["2026-11-30", *[f"2026-12-{day:02d}" for day in range(1, 7)]]
+    feed = Feed(
+        mentions=[{"date": day, "value": 10} for day in dates],
+        index=[{"date": day, "value": 55} for day in dates],
+    )
+    result = reader(feed).read("BTC")
+
+    assert [request.url.params["days"] for request in feed.requests] == ["7", "7"]
+    assert result["status"] == "fresh"
+    assert [row["date"] for row in result["mentions"]["series"]] == dates
+    assert [row["date"] for row in result["mood"]["series"]] == dates
+
+
+def test_the_connection_check_asks_for_seven_days():
+    feed = Feed()
+    assert reader(feed).check()["ok"]
+    assert feed.requests[0].url.params["days"] == "7"
+
+
 def test_without_a_key_nothing_is_requested():
     feed = Feed()
     result = reader(feed, key="  ").read("BTC/USDT")
@@ -109,13 +130,13 @@ def test_without_a_key_nothing_is_requested():
 
 def test_a_fresh_read_sends_the_key_as_a_header_and_never_returns_it():
     feed = Feed()
-    result = reader(feed).read("BTC/USDT", 30)
+    result = reader(feed).read("BTC/USDT", 7)
 
     assert [request.url.params["kind"] for request in feed.requests] == ["mentions", "index"]
     first = feed.requests[0]
     assert first.url.host == "api.assetfeed.com" and first.url.path == "/api/v2/get_chart_data"
     assert first.url.params["class"] == "crypto" and first.url.params["identifier"] == "BTC"
-    assert first.url.params["days"] == "30"
+    assert first.url.params["days"] == "7"
     assert first.headers["authorization"] == f"Bearer {KEY}"
     assert KEY not in str(first.url)
     assert KEY not in json.dumps(result)
@@ -128,23 +149,23 @@ def test_a_fresh_read_sends_the_key_as_a_header_and_never_returns_it():
     assert "not price direction" in result["note"]
 
 
-def test_reads_inside_fifteen_minutes_use_the_cache_and_later_ones_refresh():
+def test_reads_inside_twelve_hours_use_the_cache_and_later_ones_refresh():
     feed = Feed()
     service = reader(feed)
 
-    service.read("BTC", 30)
-    service._now = lambda: NOW + timedelta(minutes=14)
-    service.read("BTC", 30)
+    service.read("BTC", 7)
+    service._now = lambda: NOW + timedelta(hours=11)
+    service.read("BTC", 7)
     assert len(feed.requests) == 2
 
-    service._now = lambda: NOW + timedelta(minutes=16)
-    service.read("BTC", 30)
+    service._now = lambda: NOW + timedelta(hours=13)
+    service.read("BTC", 7)
     assert len(feed.requests) == 4
 
 
 def test_cache_only_read_never_calls_out():
     feed = Feed()
-    result = reader(feed).read("BTC", 30, refresh=False)
+    result = reader(feed).read("BTC", 7, refresh=False)
 
     assert result["status"] == "unavailable"
     assert feed.requests == []
@@ -153,37 +174,65 @@ def test_cache_only_read_never_calls_out():
 def test_a_failed_refresh_keeps_the_last_good_data_marked_stale():
     feed = Feed()
     service = reader(feed)
-    service.read("BTC", 30)
+    service.read("BTC", 7)
 
     feed.status = 429
-    service._now = lambda: NOW + timedelta(minutes=20)
-    result = service.read("BTC", 30)
+    service._now = lambda: NOW + timedelta(hours=13)
+    result = service.read("BTC", 7)
 
     assert result["status"] == "stale"
     assert result["mentions"]["latest"] == 30
-    assert "limit" in result["error"]
+    assert "no requests left" in result["error"]
 
 
 @pytest.mark.parametrize(
-    ("status", "message"),
+    ("status", "headers", "message"),
     [
-        (401, "did not accept"),
-        (429, "limit"),
-        (402, "limit"),
-        (422, "rejected this data request"),
-        (500, "could not provide"),
+        (401, {}, "API key was not accepted"),
+        (403, {"x-quota-limit": "1"}, "does not include 30 days, use 7 or fewer"),
+        (403, {}, "account cannot use the API"),
+        (429, {"x-quota-remaining": "0"}, "no requests left for now"),
+        (429, {"retry-after": "60"}, "too many requests just now"),
+        (402, {}, "no requests left for now"),
+        (422, {}, "no data for this coin"),
+        (500, {}, "try again later"),
     ],
 )
-def test_a_first_failure_is_unavailable_with_a_plain_reason(status, message):
-    result = reader(Feed(status=status)).read("BTC", 30)
+def test_a_first_failure_is_unavailable_and_says_what_to_do(status, headers, message):
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, headers=headers, json={}))
+    result = AssetFeedAttention(KEY, transport=transport).read("BTC", 30)
 
     assert result["status"] == "unavailable"
-    assert message in result["error"]
+    assert result["error"].startswith("AssetFeed") and message in result["error"]
     assert result["mentions"]["latest"] is None
+    assert AssetFeedAttention(KEY, transport=transport, days=30).check() == {
+        "ok": False,
+        "message": result["error"],
+    }
+
+
+@pytest.mark.parametrize(("configured", "asked"), [(7, "7"), (30, "30"), (45, "90"), (365, "365")])
+def test_the_configured_days_are_the_default_and_go_up_to_a_year(configured, asked):
+    feed = Feed()
+    service = AssetFeedAttention(KEY, transport=feed.transport(), days=configured)
+    service._now = lambda: NOW
+    service.read("BTC")
+    service.check()
+
+    assert [request.url.params["days"] for request in feed.requests] == [asked] * 3
+
+
+def test_the_days_setting_comes_from_the_environment(monkeypatch, tmp_path):
+    assert Settings(data_dir=tmp_path, _env_file=None).assetfeed_days == 7
+    monkeypatch.setenv("SIBYL_ASSETFEED_DAYS", "90")
+    configured = Settings(data_dir=tmp_path, _env_file=None)
+    assert configured.assetfeed_days == 90
+    with TestClient(create_app(configured)) as client:
+        assert client.app.state.services.research.attention.days == 90
 
 
 def test_a_coin_without_an_index_keeps_its_mentions():
-    result = reader(Feed(index=[])).read("BTC", 30)
+    result = reader(Feed(index=[])).read("BTC", 7)
 
     assert result["status"] == "fresh"
     assert result["mentions"]["latest"] == 30
@@ -199,7 +248,7 @@ def test_a_coin_without_an_index_keeps_its_mentions():
         [{"date": "yesterday", "value": 7}],
         [{"date": "2026-11-31", "value": 7}],
         [{"date": "2026-12-09", "value": 7}],
-        [{"date": "2026-11-08", "value": 7}],
+        [{"date": "2026-11-29", "value": 7}],
         [{"date": "2026-12-01"}],
         [{"date": "2026-12-01", "value": 2.5}],
         [{"date": "2026-12-01", "value": 1}, {"date": "2026-12-01", "value": 2}],
@@ -209,14 +258,14 @@ def test_a_coin_without_an_index_keeps_its_mentions():
     ],
 )
 def test_an_invalid_answer_is_rejected_instead_of_guessed(series):
-    result = reader(Feed(mentions=series, index=[])).read("BTC", 30)
+    result = reader(Feed(mentions=series, index=[])).read("BTC", 7)
 
     assert result["status"] == "unavailable"
     assert result["mentions"]["latest"] is None
 
 
 def test_an_index_above_100_is_rejected():
-    result = reader(Feed(index=rows([50, 120]))).read("BTC", 30)
+    result = reader(Feed(index=rows([50, 120]))).read("BTC", 7)
 
     assert result["mood"]["latest"] is None
     assert result["mood"]["label"] == "unavailable"
@@ -224,7 +273,7 @@ def test_an_index_above_100_is_rejected():
 
 
 def test_reply_with_old_observations_is_stale_even_after_a_successful_refresh():
-    result = reader(Feed(mentions=rows([8, 10]), index=[])).read("BTC", 30)
+    result = reader(Feed(mentions=rows([8, 10]), index=[])).read("BTC", 7)
 
     assert result["mentions"]["latest_date"] == "2026-12-02"
     assert result["mentions"]["status"] == result["status"] == "stale"
@@ -233,19 +282,19 @@ def test_reply_with_old_observations_is_stale_even_after_a_successful_refresh():
 def test_index_failure_keeps_last_observation_separate_from_updated_mentions():
     feed = Feed()
     service = reader(feed)
-    service.read("BTC", 30)
+    service.read("BTC", 7)
     feed.index_status = 429
     feed.mentions = rows([12], start=8)
-    service._now = lambda: NOW + timedelta(minutes=20)
+    service._now = lambda: NOW + timedelta(hours=13)
 
-    result = service.read("BTC", 30)
+    result = service.read("BTC", 7)
 
     assert result["mentions"]["latest"] == 12
     assert result["mentions"]["status"] == "fresh"
     assert result["mood"]["status"] == "stale"
     assert result["mood"]["latest"] == 70
-    assert "limit" in result["mood"]["error"]
-    assert service.read("BTC", 30)["mood"] == result["mood"]
+    assert "no requests left" in result["mood"]["error"]
+    assert service.read("BTC", 7)["mood"] == result["mood"]
     assert len(feed.requests) == 4
 
 
@@ -255,12 +304,12 @@ def test_a_redirect_is_not_followed():
     )
     service = AssetFeedAttention(KEY, transport=transport)
 
-    assert service.read("BTC", 30)["status"] == "unavailable"
+    assert service.read("BTC", 7)["status"] == "unavailable"
 
 
-@pytest.mark.parametrize(("asset", "days"), [("BTC", 14), ("/USDT", 30), ("BTC", 0)])
+@pytest.mark.parametrize(("asset", "days"), [("BTC", 45), ("/USDT", 7), ("BTC", 0)])
 def test_bad_arguments_are_rejected(asset, days):
-    with pytest.raises(ValueError, match="7, 30 or 90"):
+    with pytest.raises(ValueError, match="180 or 365"):
         reader(Feed()).read(asset, days)
 
 
@@ -274,7 +323,7 @@ def test_settings_apply_to_the_running_reporter_without_exposing_the_key(manual_
     tool = services.agents.agents["reporter"].tools["crowd_attention"]
     assert "AssetFeed" in tool.description and "trading signal" in tool.description
     with pytest.raises(ValueError):
-        tool.validate_args({"days": 14})
+        tool.validate_args({"days": 45})
 
     live = {"mode": "live", "sources": ["coindesk"]}
     assert client.post("/api/v1/settings/news", json=live).status_code == 200

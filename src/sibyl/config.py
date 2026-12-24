@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     mode: Literal["demo", "live"] = "demo"
     sec_contact: SecretStr = SecretStr("")
     assetfeed_api_key: SecretStr = SecretStr("")
+    assetfeed_days: int = Field(default=7, ge=1, le=365)
     news_mode: Literal["auto", "demo", "live"] = "auto"
     news_refresh_seconds: int = Field(default=600, ge=60, le=86400)
     news_retention_days: int = Field(default=30, ge=1, le=365)
