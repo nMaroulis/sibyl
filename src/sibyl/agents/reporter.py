@@ -132,10 +132,11 @@ def create_agent(services: Services, **runtime) -> Agent:
 
     def crowd_attention(
         asset: str | None = None,
-        days: Literal[7, 30, 90] | None = None,
+        days: Literal[3, 7, 14, 30, 90, 180, 365] | None = None,
     ) -> dict:
         """Read how much a coin is talked about and how bullish the talk is, from AssetFeed.
 
+        Omit days unless the user asks for a range. If an error comes back, tell the user what it says.
         Omit asset to use the News asset filter or the selected market pair. Returns daily mention
         counts, the latest count versus its baseline, and a 0–100 sentiment index. Each series
         includes its observation date and availability. These metrics measure attention and tone,
@@ -149,10 +150,10 @@ def create_agent(services: Services, **runtime) -> Agent:
             }
         coin = asset or selected("news_asset", None) or selected("symbol", None) or "BTC"
         try:
-            return research.attention.read(coin, days if days is not None else 30)
+            return research.attention.read(coin, days)
         except ValueError as exc:
             raise ToolRejectedError(
-                "Choose a ticker or a market pair and a window of 7, 30 or 90 days.",
+                "Choose a ticker or a market pair and a window of 3, 7, 14, 30, 90, 180 or 365 days.",
                 code="invalid_attention_request",
             ) from exc
 
