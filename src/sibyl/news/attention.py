@@ -14,10 +14,14 @@ import httpx
 from sibyl.news.providers import read_public
 
 API_URL = "https://api.assetfeed.com/api/v2/get_chart_data"
-SOURCE_URL = "https://assetfeed.com"
-WINDOWS = (7, 30, 90)
-CACHE_TTL = timedelta(minutes=15)
-FAILURE_TTL = timedelta(minutes=1)
+SOURCE_URL = (
+    "https://assetfeed.com?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=sibyl"
+)
+WINDOWS = (3, 7, 14, 30, 90, 180, 365)  # the ranges the API has; how far a key reaches depends on it
+DEFAULT_DAYS = 7
+# The series are daily, so the answers are kept for hours.
+CACHE_TTL = timedelta(hours=12)
+FAILURE_TTL = timedelta(hours=1)
 MAX_OBSERVATION_AGE = timedelta(days=2)
 MAX_CACHE_ENTRIES = 128
 MAX_MENTION_COUNT = 2**53 - 1
@@ -48,6 +52,11 @@ def mood_label(value: float | None) -> str:
     return "bullish" if value > 60 else "bearish" if value < 40 else "neutral"
 
 
+def _window_start(today: date, days: int) -> date:
+    """First date a window of `days` can hold; delayed data starts and ends up to two days earlier."""
+    return today - timedelta(days=days - 1) - MAX_OBSERVATION_AGE
+
+
 def _series(payload: object, kind: str, days: int, today: date) -> list[dict]:
     """Validate the provider response for exactly the requested daily window."""
     data = payload.get("data") if isinstance(payload, dict) else None
@@ -60,7 +69,7 @@ def _series(payload: object, kind: str, days: int, today: date) -> list[dict]:
     ):
         raise ValueError("AssetFeed answered in an unexpected shape.")
 
-    start = today - timedelta(days=days - 1)
+    start = _window_start(today, days)
     series = {}
     for row in rows:
         if not isinstance(row, dict) or "value" not in row:
@@ -112,7 +121,7 @@ class SeriesRead:
 
     def evidence(self, now: datetime, days: int) -> dict:
         """Describe coverage still inside the current window, including its latest date."""
-        start = (now.date() - timedelta(days=days - 1)).isoformat()
+        start = _window_start(now.date(), days).isoformat()
         rows = [dict(row) for row in self.rows if start <= row["date"] <= now.date().isoformat()]
         latest = next((row for row in reversed(rows) if row["value"] is not None), None)
         status = "unavailable"
@@ -136,8 +145,15 @@ class SeriesRead:
 class AssetFeedAttention:
     """Read public social metrics using a server-only credential resolved for each read."""
 
-    def __init__(self, api_key: str | Callable[[], str] = "", transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self,
+        api_key: str | Callable[[], str] = "",
+        transport: httpx.BaseTransport | None = None,
+        days: int = DEFAULT_DAYS,
+    ):
         self._api_key = api_key
+        # The API takes fixed ranges only, so round the setting up to the next one.
+        self.days = next((window for window in WINDOWS if window >= days), WINDOWS[-1])
         self.transport = transport
         self._lock = Lock()
         self._cache: dict[tuple[bytes, str, int, str], SeriesRead] = {}
@@ -159,16 +175,27 @@ class AssetFeedAttention:
         return _series(json.loads(body), kind, days, today)
 
     @staticmethod
-    def _failure(exc: Exception) -> str:
+    def _failure(exc: Exception, days: int) -> str:
+        """Say what happened and what to do. The headers tell apart the refusals that share a status."""
         if isinstance(exc, httpx.HTTPStatusError):
-            status = exc.response.status_code
-            if status in (401, 403):
-                return "AssetFeed did not accept this API key or plan."
+            status, headers = exc.response.status_code, exc.response.headers
+            if status == 401:
+                return (
+                    "AssetFeed: the API key was not accepted, check it in Settings → News → Crowd attention."
+                )
+            if status == 403 and "x-quota-limit" in headers:
+                return f"AssetFeed: this key does not include {days} days, use 7 or fewer."
+            if status == 403:
+                return "AssetFeed: this account cannot use the API right now, check it on assetfeed.com."
+            if status == 429 and "retry-after" in headers:
+                return "AssetFeed: too many requests just now, try again in a little while."
             if status in (402, 429):
-                return "The AssetFeed usage limit is reached."
+                return (
+                    "AssetFeed: this key has no requests left for now, try again later or save another key."
+                )
             if status in (404, 422):
-                return "AssetFeed rejected this data request."
-        return "AssetFeed could not provide a valid update."
+                return "AssetFeed: no data for this coin, or the request was rejected. Check the ticker."
+        return "AssetFeed: could not get a valid answer, try again later."
 
     def check(self) -> dict:
         """Test the saved connection with one real request for Bitcoin mention counts."""
@@ -176,9 +203,9 @@ class AssetFeedAttention:
         if not key:
             return {"ok": False, "message": "Save a key and enable crowd attention before checking."}
         try:
-            self._fetch(key, "BTC", "mentions", 30, self._now().date())
+            self._fetch(key, "BTC", "mentions", self.days, self._now().date())
         except (httpx.HTTPError, ValueError, OverflowError, OSError) as exc:
-            return {"ok": False, "message": self._failure(exc)}
+            return {"ok": False, "message": self._failure(exc, self.days)}
         return {"ok": True, "message": "AssetFeed accepted the request for Bitcoin mentions."}
 
     def _read_series(
@@ -195,7 +222,10 @@ class AssetFeedAttention:
             result = SeriesRead(now, now, tuple(rows))
         except (httpx.HTTPError, ValueError, OverflowError, OSError) as exc:
             result = SeriesRead(
-                now, cached.fetched_at if cached else None, cached.rows if cached else (), self._failure(exc)
+                now,
+                cached.fetched_at if cached else None,
+                cached.rows if cached else (),
+                self._failure(exc, days),
             )
         with self._lock:
             current = self._cache.get(identity)
@@ -207,8 +237,9 @@ class AssetFeedAttention:
             self._cache[identity] = result
         return result
 
-    def read(self, asset: str, days: int = 30, *, refresh: bool = True) -> dict:
-        """Read and label mentions and mood for one coin over 7, 30 or 90 days."""
+    def read(self, asset: str, days: int | None = None, *, refresh: bool = True) -> dict:
+        """Read and label mentions and mood for one coin; without `days`, over the configured range."""
+        days = self.days if days is None else days
         coin = coin_from_symbol(asset)
         base = {"source": "AssetFeed", "url": SOURCE_URL, "asset": coin, "days": days}
         key = self._key()
@@ -220,7 +251,7 @@ class AssetFeedAttention:
                 "settings_url": "/settings?tab=news",
             }
         if coin is None or days not in WINDOWS:
-            raise ValueError("Choose a coin such as BTC and 7, 30 or 90 days.")
+            raise ValueError("Choose a coin such as BTC and 3, 7, 14, 30, 90, 180 or 365 days.")
 
         now = self._now()
         mentions = self._read_series(key, coin, days, "mentions", now, refresh).evidence(now, days)

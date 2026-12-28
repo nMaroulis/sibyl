@@ -104,7 +104,8 @@ class Research:
         self.news_service = NewsService(settings, data_settings=data_settings)
         self.fear_greed = FearGreed(self.news_service.repository)
         self.attention = AssetFeedAttention(
-            data_settings.assetfeed_key if data_settings else settings.assetfeed_api_key.get_secret_value()
+            data_settings.assetfeed_key if data_settings else settings.assetfeed_api_key.get_secret_value(),
+            days=settings.assetfeed_days,
         )
 
     def knowledge(self, query: str = "") -> list[dict]:
